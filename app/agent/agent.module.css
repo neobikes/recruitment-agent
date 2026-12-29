@@ -1,0 +1,11 @@
+/* The token and the commands wrap, so nothing reaches past the screen; what is copied keeps its lines. */
+.access {
+  width: 100%;
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border: 1.5px solid var(--line);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

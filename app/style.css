@@ -1,0 +1,1663 @@
+/* The look of every page: paper, ink and lines. Red is for a question, for „send” and for the conversation that stands open;
+   what is pressed or leads somewhere is ink. No `style` attribute stands anywhere: the policy of the pages would block it. */
+
+:root {
+  color-scheme: light dark;
+  --paper: #fdfdfb;
+  --ink: #161616;
+  --red: #c92d16;
+  --on-red: #fdfdfb;
+  --grey: #5d5d59;
+  --line: #161616;
+  --hair: #16161626;
+}
+
+/* In the dark the red is a peach, too near to the ink to tell two things apart by itself. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #12305e;
+    --ink: #e6eefb;
+    --red: #ffb38a;
+    --on-red: #12305e;
+    --grey: #b3c5e4;
+    --line: #8ea4cc;
+    --hair: #e6eefb2b;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* The font comes with the class of `app/layout.tsx`, in the weights 500 and 600. */
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 1.0625rem;
+  font-weight: 500;
+  line-height: 1.42;
+  overflow-wrap: break-word;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+ul,
+ol {
+  margin: 0;
+}
+
+h1,
+h2,
+h3,
+h4,
+strong,
+th {
+  font-weight: 600;
+}
+
+h1 {
+  font-size: 1.75rem;
+  line-height: 1.15;
+}
+
+h2 {
+  font-size: 1.3125rem;
+  line-height: 1.25;
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 0.2em;
+}
+
+/* Inside a cell or a filled control the ring stands within it, elsewhere around. */
+:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- controls: each can be pressed on at least 44 × 44 px, save the number of a quote ---------- */
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.filled,
+.outlined {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  text-decoration: none;
+}
+
+.filled {
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
+}
+
+.filled:focus-visible {
+  outline-offset: -5px;
+}
+
+:is(.filled, .outlined):hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+input,
+textarea {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.55rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+}
+
+:is(input, textarea):focus-visible {
+  outline-offset: -3px;
+}
+
+::placeholder {
+  color: var(--grey);
+  opacity: 1;
+}
+
+.tall-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 44px;
+}
+
+/* 44 px of its own, for a button that reads as a link. */
+.small-link {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.icon {
+  flex: none;
+}
+
+.icon path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+
+/* An icon without a word. */
+.icon-button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.icon-button:focus-visible {
+  outline-offset: -3px;
+}
+
+.icon-button:hover,
+.icon-button.active,
+.icon-button[aria-expanded="true"] {
+  background: var(--hair);
+}
+
+/* A thumb that was chosen, a way of answering that is on. */
+.icon-button[aria-pressed="true"],
+.icon-button[aria-checked="true"],
+.icon-button.on {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+/* The one tooltip of the page (`components/tooltip.tsx`): beside its anchor, on the side that has room for it. */
+.tip {
+  position: fixed;
+  position-anchor: auto;
+  position-area: bottom;
+  position-try-fallbacks: flip-block;
+  inset: auto;
+  max-width: min(20rem, calc(100vw - 1rem));
+  max-height: 50dvh;
+  margin: 6px;
+  padding: 0.25rem 0.6rem;
+  overflow: hidden;
+  border: 1px solid var(--paper);
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+/* A browser that cannot place it beside its anchor shows it over the foot of the page. */
+@supports not (position-area: bottom) {
+  .tip {
+    inset: auto 0 11rem;
+    width: fit-content;
+    margin: 0 auto;
+  }
+}
+
+.photo {
+  flex: none;
+  display: block;
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+}
+
+/* ---------- the chat: the menu, the conversation, which alone scrolls, and the field ---------- */
+
+.screen {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+
+.talk {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The bar of a narrow screen. */
+.top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding-right: 0.375rem;
+  border-bottom: 2.5px solid var(--line);
+}
+
+/* The column beside the chat, and the body of the drawer: cells with a line under each. Its head and its foot stand still;
+   between them the list of conversations scrolls, and the whole middle only where the cells leave the list too little room. */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+
+.screen > .sidebar {
+  flex: none;
+  width: 17rem;
+  border-right: 1.5px solid var(--line);
+}
+
+.side-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  border-bottom: 1.5px solid var(--line);
+}
+
+.side-items {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.side-middle {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* A new conversation, apart from the rest. */
+.side-foot {
+  flex: none;
+  display: grid;
+  border-top: 2.5px solid var(--line);
+}
+
+.sidebar :is(.outlined, .language-switch button) {
+  flex: none;
+  justify-content: flex-start;
+  gap: 0.625rem;
+  padding: 0.25rem 0.75rem;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  text-align: left;
+}
+
+.sidebar :is(.outlined, .language-switch button, .talks-fold):focus-visible {
+  outline-offset: -3px;
+}
+
+.sidebar .side-foot .outlined {
+  min-height: 64px;
+  border-bottom: 0;
+  font-weight: 600;
+}
+
+/* Says at the end of a button that its page opens in a new tab. */
+.out {
+  display: grid;
+  margin-left: auto;
+}
+
+/* Two cells side by side. */
+.side-pair,
+.sidebar .language-switch {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.sidebar :is(.side-pair, .language-switch) > button {
+  justify-content: center;
+  min-height: 44px;
+  text-align: center;
+}
+
+.sidebar :is(.side-pair, .language-switch) > * + * {
+  border-left: 1px solid var(--line);
+}
+
+.sidebar :is(.side-pair, .language-switch) > [aria-pressed="true"],
+.view-top .language-switch > [aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+/* Takes what the cells above leave of the column, and is never lower than its heading and two rows. */
+.talks {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.talks h2 {
+  font-size: inherit;
+}
+
+.talks p {
+  padding: 0.4rem 0.75rem;
+  color: var(--grey);
+  font-size: 0.875rem;
+}
+
+.talks-fold {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 0.75rem;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  text-align: left;
+}
+
+.talks-fold:hover {
+  text-decoration: underline;
+}
+
+.talks-fold[aria-expanded="false"] .icon {
+  rotate: -90deg;
+}
+
+/* It alone scrolls, with its bar at the edge of the column. */
+.talks ul {
+  flex: 1 1 0;
+  min-height: 45px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.talks ul:has(> li + li) {
+  min-height: 90px;
+}
+
+.talks a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 45px;
+  padding-inline: 0.4375rem 0.75rem;
+  border-bottom: 1px solid var(--hair);
+  border-left: 5px solid transparent;
+  text-decoration: none;
+}
+
+.talks a:focus-visible {
+  outline-offset: -3px;
+}
+
+.talks a[href]:hover {
+  text-decoration: underline;
+}
+
+.talks a[aria-disabled] {
+  opacity: 0.55;
+}
+
+.talks a[aria-current] {
+  border-left-color: var(--red);
+  font-weight: 600;
+}
+
+.talk-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.talk-time {
+  color: var(--grey);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.drawer {
+  inset: 0 auto 0 0;
+  width: min(26rem, 100vw);
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+:is(.drawer, .dialog)::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .drawer[open] {
+    transition: transform 0.18s ease-out;
+  }
+
+  @starting-style {
+    .drawer[open] {
+      transform: translateX(-100%);
+    }
+  }
+}
+
+.who {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.6rem;
+  min-width: 0;
+}
+
+.who :is(h1, h2) {
+  font-size: 1.125rem;
+  line-height: 1.2;
+}
+
+:is(.top, .drawer) .photo {
+  width: 64px;
+  height: 64px;
+}
+
+/* In lines of its own the title and the button still keep off the edges. */
+:is(.top, .drawer) .who {
+  padding-block: 0.25rem;
+}
+
+/* The drawer lies over the bar, so its head stands where the bar does. */
+.drawer .side-top {
+  padding: 0 0.375rem 0 0;
+  border-bottom-width: 2.5px;
+}
+
+.chip {
+  position: relative;
+  min-height: 24px;
+  padding: 0 0.5rem;
+  border: 1px solid var(--line);
+  background: none;
+  font-size: 0.875rem;
+  line-height: 1;
+}
+
+/* Pressed on 44 × 44 px, though drawn small. */
+.chip::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 44px;
+  height: 44px;
+  translate: -50% -50%;
+}
+
+.chip:hover {
+  text-decoration: underline;
+}
+
+@media (width < 1024px) {
+  .screen > .sidebar {
+    display: none;
+  }
+}
+
+@media (width >= 1024px) {
+  .screen {
+    flex-direction: row;
+  }
+
+  .top {
+    display: none;
+  }
+}
+
+/* The switch at the top of a page that is not the chat. */
+.view-top .language-switch {
+  flex: none;
+  display: flex;
+  border: 1px solid var(--line);
+}
+
+.view-top .language-switch button {
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.view-top .language-switch button:focus-visible {
+  outline-offset: -3px;
+}
+
+/* It has no padding: the turns reach its edges, and the width asked for below is its whole width. */
+.conversation {
+  /* Holds the visually hidden texts in it, which would otherwise make the document scroll too. */
+  position: relative;
+  container: conversation / size;
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.conversation > ol {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 0;
+  list-style: none;
+}
+
+/* The newest turn is as high as the view, so that its question can stand at the top while the answer is short or on its
+   way. In percent, for which the list takes the height of the view and lets its turns out: with a unit of the container
+   Safari cuts the scroll of a view that grows before the turn has grown with it. */
+.conversation > ol:has(> .turn) {
+  height: 100%;
+}
+
+.opening,
+.turn {
+  --side: 0.875rem;
+  flex: none;
+}
+
+.opening {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1.25rem var(--side);
+}
+
+.hello {
+  max-width: 17em;
+  font-size: 1.625rem;
+  line-height: 1.15;
+}
+
+/* Who reads the conversation: small, and read before the first question. */
+.who-reads {
+  color: var(--grey);
+  font-size: 0.9375rem;
+}
+
+.who-reads a {
+  position: relative;
+  color: var(--ink);
+}
+
+/* Pressed on 44 px, though a line of text. */
+.who-reads a::after {
+  content: "";
+  position: absolute;
+  inset: -12px -0.5rem;
+}
+
+/* The ready questions: a line over the first and under each. */
+.starters {
+  display: grid;
+  max-width: 35rem;
+  border-top: 1.5px solid var(--line);
+}
+
+.starters button {
+  min-height: 48px;
+  padding: 0.5rem 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  font-size: 1.125rem;
+  text-align: left;
+}
+
+.starters button:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.welcome .starters {
+  margin-top: 0.75rem;
+}
+
+.turn {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  row-gap: 0.75rem;
+  padding: 1rem var(--side);
+  border-top: 1.5px solid var(--line);
+}
+
+.turn:last-child {
+  min-height: 100%;
+}
+
+.question {
+  color: var(--red);
+  font-size: 1.1875rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.question.long {
+  font-size: 1.0625rem;
+}
+
+.after {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.waiting,
+.aside {
+  color: var(--grey);
+}
+
+/* Holds the versions of an answer, which ask for its width. */
+.versions {
+  container-type: inline-size;
+}
+
+.answer,
+.shared {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+  max-width: 33rem;
+  overflow-wrap: anywhere;
+}
+
+/* A point can hold several approved sentences, a line each. */
+.answer p {
+  white-space: pre-line;
+}
+
+.facts {
+  display: grid;
+  gap: 0.5rem;
+  padding-left: 0.875rem;
+  border-left: 2.5px solid var(--line);
+}
+
+/* The direct answer. */
+.facts > :first-child {
+  font-size: 1.1875rem;
+  line-height: 1.35;
+}
+
+.estimate {
+  padding: 0.55rem 0.875rem;
+  background: var(--hair);
+}
+
+.gaps {
+  padding: 0.45rem 0.75rem;
+  border: 1.5px solid var(--line);
+}
+
+.label {
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+/* Programs read the same words inside a sentence. */
+.label::first-letter {
+  text-transform: uppercase;
+}
+
+/* The number of a quote. The first of a part keeps to the word before it. */
+.number {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 1.5px solid var(--line);
+  border-radius: 50%;
+  background: none;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* The way back to it shows the lines around it too. */
+.answer .number {
+  margin-left: 4px;
+  scroll-margin-block: 5rem;
+  vertical-align: 2px;
+}
+
+.answer .number:hover {
+  background: var(--ink);
+  color: var(--paper);
+  outline-color: var(--ink);
+}
+
+.glued {
+  white-space: nowrap;
+}
+
+.version-name {
+  margin-bottom: 0.5rem;
+  font-size: 0.9375rem;
+}
+
+/* The links of an answer and what is done with it, in cells that share their lines. */
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.75rem 0.875rem;
+  margin-top: 0.75rem;
+}
+
+.answer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.listen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-left: 1px;
+}
+
+.listen .icon-button {
+  margin-left: -1px;
+  border: 1px solid var(--line);
+}
+
+/* What went wrong with a reading stands after the thumbs. */
+.listen [role="status"] {
+  order: 1;
+}
+
+.listen [role="status"]:not(:empty) {
+  margin-left: 0.75rem;
+}
+
+/* Keeps its line while it is empty, so that what it says moves nothing under it; the button makes it higher. */
+.rating-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-height: 1.5em;
+  font-size: 0.9375rem;
+}
+
+.rating-status [role="status"]:not(:empty) {
+  margin-right: 1rem;
+  color: var(--grey);
+}
+
+.comment {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  max-width: 33rem;
+  margin-block: 0.5rem;
+  padding: 0.25rem 0.75rem 0.75rem;
+  border: 1.5px solid var(--line);
+}
+
+.comment-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-right: -0.5rem;
+}
+
+.comment textarea {
+  resize: none;
+  field-sizing: content;
+}
+
+.comment p {
+  color: var(--grey);
+  font-size: 0.9375rem;
+}
+
+.comment .filled {
+  justify-self: end;
+}
+
+/* A rating as it is read, under an answer. */
+.rating-line {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-weight: 600;
+}
+
+.compared {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem 2rem;
+}
+
+/* ---------- the quotes of an answer ---------- */
+
+.quotes {
+  font-size: 0.96875rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.quotes-heading,
+.quotes-fold {
+  font-size: 0.96875rem;
+}
+
+.quotes ul {
+  max-width: 30rem;
+  padding: 0;
+  list-style: none;
+}
+
+.quotes li {
+  display: flex;
+  gap: 0.625rem;
+  padding: 0.55rem 0 0.55rem 0.5rem;
+  border-left: 4px solid transparent;
+}
+
+.quotes li + li {
+  border-top: 1px solid var(--hair);
+}
+
+/* The one whose number was pressed. */
+.quotes li.marked {
+  border-left-color: var(--line);
+  background: var(--hair);
+}
+
+.quotes li:focus-visible {
+  outline-offset: -3px;
+}
+
+.quote-title {
+  margin-top: 0.15rem;
+  color: var(--grey);
+  font-size: 0.875rem;
+}
+
+/* Folded under the answer. */
+.foldable {
+  max-width: 33rem;
+  border: 1.5px solid var(--line);
+}
+
+.foldable > .quotes-heading {
+  display: none;
+}
+
+.quotes-fold button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.25rem 0.75rem;
+  border: 0;
+  background: none;
+  font-weight: 600;
+  text-align: left;
+}
+
+.quotes-fold button:focus-visible {
+  outline-offset: -3px;
+}
+
+.quotes-fold button:hover {
+  text-decoration: underline;
+}
+
+.quotes-fold [aria-expanded="true"] .icon {
+  rotate: 180deg;
+}
+
+.foldable > ul {
+  max-width: none;
+  padding: 0 0.75rem 0.25rem 0.25rem;
+  border-top: 1px solid var(--line);
+}
+
+.foldable > ul:not(.open) {
+  display: none;
+}
+
+/* Beside the answer, where the menu stands beside the chat too. A turn has three rows: the question, the answer, and what
+   follows it. The quotes stand along all three, and the last takes whatever height they or the view ask for. */
+@media (width >= 1024px) {
+  @container conversation (width >= 920px) {
+    .opening,
+    .turn {
+      --side: 2rem;
+    }
+
+    .turn {
+      grid-template-columns: minmax(0, 1fr) clamp(19rem, 28cqw, 33rem);
+      grid-template-rows: auto auto 1fr;
+      padding: 0;
+    }
+
+    .turn > :not(.quotes) {
+      grid-column: 1;
+      margin-inline: var(--side);
+    }
+
+    .turn > .question {
+      max-width: 40rem;
+      padding-top: 1.375rem;
+      font-size: 1.3125rem;
+    }
+
+    .turn > .question.long {
+      font-size: 1.0625rem;
+    }
+
+    .turn > .after {
+      align-self: start;
+      padding-bottom: 1.5rem;
+    }
+
+    .facts > :first-child {
+      font-size: 1.3125rem;
+      line-height: 1.33;
+    }
+
+    .turn > .quotes {
+      grid-area: 1 / 2 / 4 / 3;
+      max-width: none;
+      padding: 1.125rem 1.125rem 1rem;
+      border: 0;
+      border-left: 1.5px solid var(--line);
+    }
+
+    .turn > .quotes > .quotes-heading {
+      display: block;
+      padding-bottom: 0.25rem;
+    }
+
+    .turn > .quotes > .quotes-fold {
+      display: none;
+    }
+
+    .turn > .quotes > ul {
+      display: block;
+      padding: 0;
+      border: 0;
+    }
+
+    /* So that the numbers stand under the heading. */
+    .turn > .quotes li {
+      margin-left: -0.5rem;
+      padding-left: 0.25rem;
+    }
+
+    .opening {
+      padding-block: 1.5rem;
+    }
+
+    .hello {
+      font-size: 2.125rem;
+    }
+
+    .welcome .starters button {
+      font-size: 1.1875rem;
+    }
+  }
+}
+
+/* The width of the answer's own cell. */
+@container (width >= 720px) {
+  .compared {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .compared > .shared {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ---------- the winter of an empty chat ---------- */
+
+/* The space that the greeting leaves. The snow comes into it softly at the top. */
+.winter {
+  position: relative;
+  container: winter / size;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  mask-image: linear-gradient(transparent, #000 22%);
+}
+
+/* Twice as high as the space. Where it stands still its upper half is seen. */
+.snow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 200%;
+  fill: var(--grey);
+}
+
+.snow path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.1;
+}
+
+.snow-near {
+  opacity: 0.55;
+}
+
+.snow-middle {
+  opacity: 0.45;
+}
+
+.snow-far {
+  opacity: 0.3;
+}
+
+/* Without an end: at the end of a fall the lower half stands where the upper one did at its beginning. */
+@media (prefers-reduced-motion: no-preference) {
+  .snow {
+    animation:
+      snowfall 13s linear infinite,
+      sway 5s ease-in-out infinite alternate;
+  }
+
+  .snow-middle {
+    animation-duration: 19s, 7s;
+  }
+
+  .snow-far {
+    animation-duration: 27s, 9s;
+  }
+
+  @keyframes snowfall {
+    from {
+      transform: translateY(-50%);
+    }
+  }
+
+  @keyframes sway {
+    from {
+      translate: -7px;
+    }
+
+    to {
+      translate: 7px;
+    }
+  }
+}
+
+/* A small space holds a few flakes, and a very low one none. */
+@container winter (width < 640px) {
+  .snow-middle,
+  .snow-far {
+    display: none;
+  }
+
+  .snow-near > :nth-child(3n) {
+    display: none;
+  }
+}
+
+@container winter (height < 88px) {
+  .snow {
+    display: none;
+  }
+}
+
+/* The switch of the snow: a cell in the corner of the greeting, whose first line leaves it room. */
+.snow-switch {
+  position: absolute;
+  top: 0;
+  right: 0;
+  border-bottom: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+}
+
+.snow-switch + * {
+  margin-right: calc(44px - var(--side) + 0.5rem);
+}
+
+/* ---------- the foot of the chat ---------- */
+
+/* At most as high as the screen under the bar: first the panel of the note gives way and scrolls by itself, and once
+   it is at its lowest the whole foot does. Under the lines that may stand over it the field reaches from edge to edge. */
+.composer {
+  --side: 0.875rem;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  border-top: 2.5px solid var(--line);
+}
+
+.composer > :not(form, .visually-hidden) {
+  margin: 0.75rem var(--side);
+}
+
+.composer > .restyle-button {
+  align-self: flex-start;
+}
+
+.mind-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: 44rem;
+  min-height: 7.5rem;
+  padding: 0.25rem 0.25rem 0.75rem 0.75rem;
+  border: 1.5px solid var(--line);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.mind-panel > * {
+  flex: none;
+}
+
+.mind-panel-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.mind-panel h2 {
+  font-size: 1.0625rem;
+}
+
+.mind-panel textarea,
+.mind-panel label,
+.mind-panel p {
+  margin-right: 0.5rem;
+}
+
+.mind-panel textarea {
+  resize: none;
+  field-sizing: content;
+}
+
+.mind-panel p {
+  color: var(--grey);
+  font-size: 0.9375rem;
+}
+
+/* Waits for what it will announce, and takes no room until then. */
+.mind-panel p:empty {
+  margin-top: -0.5rem;
+}
+
+.mind-panel label,
+.engines label {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.mind-panel input,
+.engines input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+.mind-panel-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-right: 0.5rem;
+}
+
+.composer form:not([hidden]) {
+  flex: none;
+  display: flex;
+}
+
+.composer > * + form {
+  border-top: 1px solid var(--line);
+}
+
+.composer > .visually-hidden:first-child + form {
+  border-top: 0;
+}
+
+/* The box of the question, a cell: the icons, the text and the microphone. Once the text no longer fits beside the icons,
+   it stands over them. */
+.field {
+  --over: 0.625rem;
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap-reverse;
+  align-items: flex-start;
+  min-width: 0;
+  padding: var(--over) 0 var(--over) 0.25rem;
+  cursor: text;
+}
+
+.field:has(textarea:focus-visible) {
+  outline: 3px solid currentColor;
+  outline-offset: -3px;
+}
+
+.field-icons {
+  flex: none;
+  display: flex;
+}
+
+/* Beside the icons the text leaves 48 px for the microphone. Over them it takes the whole width, and the icons keep what it
+   took, so that the text wraps at the same length both ways. */
+.field textarea {
+  flex: 1 1 auto;
+  max-width: 100%;
+  max-height: 30dvh;
+  padding-inline: 0.5rem 48px;
+  border: 0;
+  outline: none;
+  font-size: 1.125rem;
+  resize: none;
+  field-sizing: content;
+}
+
+.icons-under .field-icons {
+  margin-right: calc(48px + 0.5rem - 1.6rem);
+}
+
+.icons-under textarea {
+  padding-inline: 0.8rem;
+}
+
+.dictate {
+  position: absolute;
+  right: 0;
+  bottom: var(--over);
+}
+
+.send {
+  flex: none;
+  padding: 0 1rem;
+  border: 0;
+  background: var(--red);
+  color: var(--on-red);
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.send:focus-visible {
+  outline-offset: -5px;
+}
+
+.send:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+@media (width >= 1024px) {
+  .composer {
+    --side: 1.25rem;
+  }
+
+  .field {
+    --over: 1.375rem;
+    padding-left: 1.25rem;
+  }
+
+  .send {
+    padding-inline: 1.625rem;
+  }
+
+  .field textarea,
+  .send {
+    font-size: 1.25rem;
+  }
+}
+
+.dictation,
+.dictation-note {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  max-width: 44rem;
+}
+
+.dictation {
+  padding: 0.5rem;
+  border: 1.5px solid var(--line);
+}
+
+.dictation-note {
+  justify-items: start;
+}
+
+.dictation-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.dictation-row button {
+  flex: none;
+}
+
+/* On the narrowest screens the end of the level is cut, never a button. */
+.meter {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.meter-line {
+  white-space: nowrap;
+}
+
+/* The font of the pages has neither the dot nor the bars. */
+.meter-line [aria-hidden] {
+  font-family: system-ui, sans-serif;
+}
+
+.levels {
+  margin-left: 0.5rem;
+}
+
+.engines {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 1rem;
+}
+
+.send-again {
+  display: grid;
+  gap: 0.25rem;
+  justify-items: start;
+}
+
+.send-again p {
+  color: var(--grey);
+}
+
+/* A thick frame and not red, which means a question here. */
+.error {
+  padding: 0.6rem 0.9rem;
+  border: 2.5px solid var(--ink);
+}
+
+.composer .error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+/* A phone held sideways is lower than the foot and an answer together: there the whole page scrolls. */
+@media (height < 480px) {
+  .screen {
+    height: auto;
+    min-height: 100dvh;
+  }
+
+  .screen > .sidebar {
+    position: sticky;
+    top: 0;
+    align-self: flex-start;
+  }
+
+  .conversation {
+    container-type: inline-size;
+    flex: 1 0 auto;
+    overflow: visible;
+  }
+
+  .turn:last-child {
+    min-height: 0;
+  }
+
+  .composer {
+    flex: none;
+    overflow: visible;
+  }
+}
+
+@media (height < 480px) and (width < 1024px) {
+  .talk {
+    flex: 1 0 auto;
+  }
+}
+
+/* The system's own colours hide a state that is told by a ground alone. */
+@media (forced-colors: active) {
+  .icon-button:is([aria-pressed="true"], [aria-checked="true"], .on),
+  .sidebar :is(.side-pair, .language-switch) > [aria-pressed="true"],
+  .view-top .language-switch > [aria-pressed="true"],
+  .send {
+    forced-color-adjust: none;
+    background-color: Highlight;
+    color: HighlightText;
+  }
+
+  .estimate {
+    border: 1px solid;
+  }
+
+  .talks a:not([aria-current]),
+  .quotes li:not(.marked) {
+    border-left-color: Canvas;
+  }
+}
+
+/* ---------- a dialog ---------- */
+
+.dialog {
+  width: min(560px, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  border: 1.5px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+/* It has the focus only so that the dialog opens at its beginning. */
+.dialog h2:focus {
+  outline: none;
+}
+
+.dialog-body {
+  display: grid;
+  gap: 1rem;
+  justify-items: start;
+  padding: 1.25rem;
+}
+
+.dialog ul {
+  display: grid;
+  gap: 0.4rem;
+  padding-left: 1.25rem;
+  list-style: disc;
+}
+
+.note-part {
+  display: grid;
+  gap: 0.4rem;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.note-part h3 {
+  font-size: 1.0625rem;
+}
+
+.note-part strong,
+.note-part li span {
+  display: block;
+}
+
+.note-empty {
+  color: var(--grey);
+}
+
+.copy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+/* ---------- a page that is not the chat ---------- */
+
+.plain-page {
+  display: grid;
+  gap: 1rem;
+  justify-items: start;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 2rem 1rem;
+}
+
+.plain-page .view-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  width: 100%;
+}
+
+.plain-page [role="alert"]:not(p) {
+  display: grid;
+  gap: 1rem;
+  justify-items: start;
+}
+
+.example {
+  display: grid;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 1rem;
+  border: 1.5px solid var(--line);
+}
+
+.token-form {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+  width: 100%;
+}
+
+.token-form input {
+  width: 100%;
+}
+
+.page-links {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1.5rem;
+}
+
+.page-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+/* 44 px by its padding: any other `display` would take its marker away. */
+summary {
+  width: fit-content;
+  padding: 10px 0;
+  cursor: pointer;
+}
+
+details p {
+  color: var(--grey);
+  overflow-wrap: anywhere;
+}
