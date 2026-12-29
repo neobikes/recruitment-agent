@@ -7,6 +7,7 @@ import type { AccessTexts, ChatTexts, Language, RatedPlace, Thumb } from "../lib
 import { uiText } from "../lib/ui-text.ts";
 import { errorAction, errorText, type RequestError } from "./error-text.ts";
 import { IconButton } from "./icons.tsx";
+import type { Listening } from "./listen.tsx";
 import { RatingLine } from "./rating-line.tsx";
 import type { RatingsOfPage } from "./ratings-state.ts";
 
@@ -20,8 +21,9 @@ function notSaved(error: RequestError, texts: AccessTexts, language: Language): 
 }
 
 /**
- * The row under a version of an answer: its links, then `children` and the two thumbs, each saved by its press alone. Under
- * a thumb down with no comment a small button opens the field for one.
+ * The row under a version of an answer: its links, then ▶, the two thumbs, each saved by its press alone, and ■. The line under
+ * it says what came last, of the reading or of a rating. Under a thumb down with no comment a small button opens the field
+ * for one.
  */
 export function RatedRow({
   place,
@@ -29,7 +31,7 @@ export function RatedRow({
   texts,
   language,
   links,
-  children,
+  listening: { playButton, stopButton, note, dismiss },
 }: {
   place: RatedPlace;
   ratings: RatingsOfPage;
@@ -37,7 +39,7 @@ export function RatedRow({
   /** The screen's. */
   language: Language;
   links: ReactNode;
-  children: ReactNode;
+  listening: Listening;
 }) {
   const fieldId = useId();
   const noticeId = useId();
@@ -51,6 +53,7 @@ export function RatedRow({
 
   function press(thumb: Thumb) {
     const isTakenBack = choice?.thumb === thumb;
+    dismiss();
     setIsOpen(false);
     void ratings.rate(place, isTakenBack ? null : { thumb, comment: null });
   }
@@ -70,6 +73,7 @@ export function RatedRow({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    dismiss();
     if (!(await ratings.rate(place, { thumb: "down", comment: comment.trim() }))) return;
     // What the visitor has typed since stays.
     if (field.current !== null && field.current.value !== comment) return;
@@ -82,7 +86,7 @@ export function RatedRow({
       <div className="tools">
         {links}
         <div className="listen">
-          {children}
+          {playButton}
           {THUMBS.map((thumb) => (
             <IconButton
               key={thumb}
@@ -93,12 +97,14 @@ export function RatedRow({
               onClick={() => press(thumb)}
             />
           ))}
+          {stopButton}
         </div>
       </div>
       <div className="rating-status">
         <span role="status">
-          {outcome === "saved" && choice !== null ? uiText.saved[language] : null}
-          {outcome === null || outcome === "saved" ? null : notSaved(outcome, texts, language)}
+          {note}
+          {note === null && outcome === "saved" && choice !== null ? uiText.saved[language] : null}
+          {note !== null || outcome === null || outcome === "saved" ? null : notSaved(outcome, texts, language)}
         </span>
         {choice?.thumb === "down" && choice.comment === null && !isOpen ? (
           <button ref={addButton} type="button" className="small-link" onClick={open}>

@@ -1,5 +1,5 @@
-import { styleKey } from "./style.ts";
-import type { Conversation, RatedPlace, Ratings } from "./types.ts";
+import { isSameStyle, styleKey } from "./style.ts";
+import type { Answer, Conversation, RatedPlace, Ratings, Style } from "./types.ts";
 
 // Which versions of its answers a conversation holds, and what was thought of them. Pure.
 
@@ -21,6 +21,13 @@ export function placesOf({ id, turns }: Conversation): RatedPlace[] {
       style: styleKey(each),
     })),
   );
+}
+
+/** The answer of a turn in a style; null when the conversation holds none. */
+export function versionAt({ turns }: Conversation, turn: number, style: Style): Answer | null {
+  if (turn >= turns.length) return null;
+  const { answer, style: first, restyled } = turns[turn];
+  return [{ style: first, answer }, ...restyled].find((version) => isSameStyle(version.style, style))?.answer ?? null;
 }
 
 export function countRatings(ratings: Ratings, conversations: readonly Conversation[]): RatingCounts {

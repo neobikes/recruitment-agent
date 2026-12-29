@@ -18,6 +18,8 @@ export interface RatingsOfPage {
   of: (place: RatedPlace) => ShownRating;
   /** Shows the choice at once and saves it; returns whether the last choice made meanwhile was saved. */
   rate: (place: RatedPlace, choice: Choice) => Promise<boolean>;
+  /** Takes away that the last choice was saved. That one was not saved stays, for it still holds. */
+  dismissSaved: (place: RatedPlace) => void;
 }
 
 /** The saving of one place, which has at most one request on its way. */
@@ -87,6 +89,13 @@ export function useRatings(initial: Ratings): RatingsOfPage {
       saving.next = choice;
       setShown((current) => ({ ...current, [key]: { choice, outcome: null } }));
       return (saving.running ??= run(place, key, saving));
+    },
+    dismissSaved: (place) => {
+      const key = placeKey(place);
+      setShown((current) => {
+        const rating = current[key];
+        return rating?.outcome === "saved" ? { ...current, [key]: { ...rating, outcome: null } } : current;
+      });
     },
   };
 }

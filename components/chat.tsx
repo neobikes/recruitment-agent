@@ -103,6 +103,13 @@ export function Chat({ language, stored, talks: storedTalks, isGone: isStoredGon
   const ratings = useRatings(stored?.ratings ?? {});
   const reading = useReading();
   const dictation = useDictation(field, setInput, reading.stop);
+  const { usesMicrophone } = dictation;
+  useEffect(() => reading.yieldMicrophone(usesMicrophone), [reading, usesMicrophone]);
+  const isConcise = mannerState.style.concise;
+  // „Zwięźle” asks for the answer in fewer words, so the long one falls silent.
+  useEffect(() => {
+    if (isConcise) reading.stop();
+  }, [reading, isConcise]);
   const waiting = busy !== null && "question" in busy ? busy.question : null;
   const isRestyling = busy !== null && "style" in busy;
 

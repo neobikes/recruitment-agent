@@ -1,5 +1,6 @@
-/* The look of every page: paper, ink and lines. Red is for a question, for „send” and for the conversation that stands open;
-   what is pressed or leads somewhere is ink. No `style` attribute stands anywhere: the policy of the pages would block it. */
+/* The look of every page: paper, ink and lines. Red is for a question, for „send”, for the conversation that stands open and
+   for what is being read aloud; what is pressed or leads somewhere is ink. No markup holds a `style` attribute: the policy of
+   the pages would block it. A script may set a property, as `components/reading-mark.ts` does. */
 
 :root {
   color-scheme: light dark;
@@ -215,6 +216,11 @@ textarea {
 .icon-button.active,
 .icon-button[aria-expanded="true"] {
   background: var(--hair);
+}
+
+/* Keeps its room while there is nothing to press. */
+.icon-button.absent {
+  visibility: hidden;
 }
 
 /* A thumb that was chosen, a way of answering that is on. */
@@ -744,10 +750,34 @@ textarea {
 }
 
 .facts {
+  position: relative;
   display: grid;
   gap: 0.5rem;
   padding-left: 0.875rem;
   border-left: 2.5px solid var(--line);
+}
+
+/* The part of the line that is read aloud already, thicker too: in the dark its red is near to the line. `--read` is how far
+   down it goes (`components/reading-mark.ts`). */
+.facts[data-read]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -2.5px;
+  width: 5px;
+  height: var(--read);
+  background: var(--red);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .facts[data-read]::before {
+    transition: height 0.18s ease-out;
+  }
+}
+
+/* The sentence that is read aloud. */
+::highlight(reading) {
+  background-color: color-mix(in srgb, var(--red) 20%, transparent);
 }
 
 /* The direct answer. */
@@ -840,15 +870,6 @@ textarea {
 .listen .icon-button {
   margin-left: -1px;
   border: 1px solid var(--line);
-}
-
-/* What went wrong with a reading stands after the thumbs. */
-.listen [role="status"] {
-  order: 1;
-}
-
-.listen [role="status"]:not(:empty) {
-  margin-left: 0.75rem;
 }
 
 /* Keeps its line while it is empty, so that what it says moves nothing under it; the button makes it higher. */
@@ -1528,6 +1549,16 @@ textarea {
 
   .estimate {
     border: 1px solid;
+  }
+
+  ::highlight(reading) {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+
+  .facts[data-read]::before {
+    forced-color-adjust: none;
+    background: Highlight;
   }
 
   .talks a:not([aria-current]),

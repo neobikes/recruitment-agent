@@ -294,6 +294,8 @@ export function useDictation(
     ...state,
     /** Whether the strip stands in the place of the field. */
     isOpen: at === "recording" || at === "working",
+    /** Whether the microphone is asked for or records. */
+    usesMicrophone: at === "asking" || at === "recording",
     choose: dictation.choose,
     record(focusField: boolean) {
       pressed(focusField);

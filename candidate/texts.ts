@@ -241,9 +241,9 @@ export const texts: CandidateTexts = {
   },
   data_notice: [
     "Administrator: Ada Przykładowa, ada@example.com.",
-    "Cel: odpowiadanie na pytania w rekrutacji Firmy Przykładowej, zamiana głosu na tekst po naciśnięciu mikrofonu, pokazanie Adzie, o co zapytano i jak oceniono odpowiedzi, i pokazanie osobom z Firmy Przykładowej rozmów tej firmy z asystentem, ich kosztu i ocen.",
+    "Cel: odpowiadanie na pytania w rekrutacji Firmy Przykładowej, zamiana głosu na tekst po naciśnięciu mikrofonu, czytanie odpowiedzi na głos po naciśnięciu ▶, pokazanie Adzie, o co zapytano i jak oceniono odpowiedzi, i pokazanie osobom z Firmy Przykładowej rozmów tej firmy z asystentem, ich kosztu i ocen.",
     "Podstawa: RODO art. 6 ust. 1 lit. f, prawnie uzasadnione interesy: Ady, żeby pokazać w rekrutacji, jak działa jej asystent, i Firmy Przykładowej, żeby ocenić tę pracę.",
-    "Odbiorcy: Anthropic Ireland, Limited i jej podwykonawcy, którzy uruchamiają model; Vercel Inc., hosting, którego serwery widzą adres IP; Upstash, Inc., baza rozmów i ocen, która stoi we Frankfurcie; Microsoft, podwykonawca Vercel, a jeśli go wybierzesz, Eleven Labs Inc., którzy zamieniają głos na tekst.",
+    "Odbiorcy: Anthropic Ireland, Limited i jej podwykonawcy, którzy uruchamiają model; Vercel Inc., hosting, którego serwery widzą adres IP; Upstash, Inc., baza rozmów i ocen, która stoi we Frankfurcie; Microsoft, podwykonawca Vercel, a jeśli go wybierzesz, Eleven Labs Inc., którzy zamieniają głos na tekst; Eleven Labs Inc. także czyta odpowiedzi na głos po naciśnięciu ▶.",
     "Firma Przykładowa też jest odbiorcą: każdy, kto ma link do podglądu, widzi wszystkie rozmowy tej firmy z asystentem, z czatu i z programów: pytania, tekst z „Na uwadze” (mind), odpowiedzi, oceny z komentarzem, datę i koszt. Podgląd nie podaje, kto pytał, ale może to zdradzić treść.",
     "Dane wysyłane do USA: pytania i odpowiedzi trafiają do Anthropic w USA, Vercel przetwarza tam dane potrzebne do hostingu, a Upstash, Inc., spółka z USA, może tam odbierać dane z bazy. Zabezpieczają je umowy z tymi firmami: z [Anthropic](https://www.anthropic.com/legal/data-processing-addendum) i [Vercel](https://vercel.com/legal/dpa) standardowe klauzule umowne Komisji Europejskiej, z [Upstash](https://upstash.com/trust/dpa.pdf) Ramy ochrony danych UE–USA, a gdzie nie wystarczą, te same klauzule.",
     "Głos z mikrofonu idzie do Microsoftu przez Vercel albo do ElevenLabs, także do USA. Zabezpieczają go te same klauzule Vercela, a przy ElevenLabs [umowa](https://elevenlabs.io/dpa): Ramy ochrony danych UE–USA albo standardowe klauzule umowne.",
@@ -254,7 +254,7 @@ export const texts: CandidateTexts = {
     "Podanie danych jest dobrowolne; bez pytania nie ma odpowiedzi.",
     "Mikrofon jest dobrowolny i nagrywa tylko po naciśnięciu.",
     "Tekst z „Na uwadze” (mind) trafia do modelu i jest zapisywany z rozmową, do 30 dni. Komentarz do oceny jest zapisywany tak samo, a do modelu nie trafia. Nie wpisuj tam danych osobowych.",
-    "▶ czyta głosem Twojej przeglądarki; w Chrome i Edge treść odpowiedzi może trafić do Google albo Microsoftu, żeby powstał dźwięk.",
+    "▶ czyta odpowiedź głosem AI z ElevenLabs, a gdy to niemożliwe, głosem Twojej przeglądarki. Po naciśnięciu tekst odpowiedzi, który może powtarzać Twoje pytanie, trafia do Eleven Labs Inc., także do USA ([umowa](https://elevenlabs.io/dpa): Ramy ochrony danych UE–USA albo standardowe klauzule umowne). ElevenLabs może przechowywać tekst i dźwięk, stałego terminu nie podaje; ja dźwięku nie zapisuję. Głos przeglądarki w Chrome i Edge może wysłać tekst do Google albo Microsoftu.",
     "Prawa: dostęp, sprostowanie, usunięcie, ograniczenie przetwarzania oraz skarga do Prezesa UODO.",
   ],
   objection:

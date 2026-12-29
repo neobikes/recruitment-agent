@@ -269,7 +269,12 @@ export interface UiTexts {
   same_words: Localized;
   /** Begins the reading of an answer aloud. */
   listen: Localized;
-  stop_listening: Localized;
+  /** The button of a reading: while it is read, and while it is paused. */
+  pause_reading: Localized;
+  resume_reading: Localized;
+  stop_reading: Localized;
+  /** The voice has not begun a second after the press. */
+  preparing_voice: Localized;
   /** By the language that no voice speaks. */
   no_voice: PerLanguage<Localized>;
   /** There is a voice, and it has not begun. */
@@ -370,6 +375,30 @@ export interface DictatedText {
 export type DictationErrorCode = "not_a_recording" | "recording_too_long" | "nothing_heard" | "engine_failed";
 /** Why a dictation gave no text: what the route says, or what the browser does. */
 export type DictationFault = DictationErrorCode | "microphone_blocked" | "no_microphone";
+
+/** The version of an answer that `POST /api/read` reads aloud; its text is never taken from the page. */
+export interface ReadRequest {
+  conversation_id: string;
+  turn: number;
+  concise: boolean;
+  friendly: boolean;
+}
+
+/** What `POST /api/read` gives, a line of JSON each. */
+export type VoiceLine =
+  /**
+   * `sound` is base64 of PCM, one channel of 16 bits, `VOICE_SAMPLE_RATE` a second; empty in a line that holds times alone.
+   * `begins` holds when the sentences that come next begin, in seconds of the whole sound.
+   */
+  | { sound: string; begins: number[] }
+  /** The last one, once the voice has ended without a fault and every sentence has begun: a reading without it has broken off. */
+  | { whole: true };
+
+/**
+ * What `POST /api/read` answers with beside the errors of every route. `voice_refused`: the key, the credits or the plan does
+ * not allow it, so asking again changes nothing.
+ */
+export type VoiceErrorCode = "voice_refused" | "voice_failed";
 
 // An answer in parts: what the model returns, what the checks say of it, what the visitor gets.
 

@@ -53,8 +53,11 @@ export const uiText: UiTexts = {
   },
   same_facts: { pl: "Te same fakty, inna forma.", en: "The same facts in another form." },
   same_words: { pl: "W tym stylu ta odpowiedź brzmi tak samo.", en: "In this style the answer reads the same." },
-  listen: { pl: "Posłuchaj", en: "Listen" },
-  stop_listening: { pl: "Zatrzymaj", en: "Stop" },
+  listen: { pl: "Posłuchaj, głos AI", en: "Listen, AI voice" },
+  pause_reading: { pl: "Wstrzymaj", en: "Pause" },
+  resume_reading: { pl: "Słuchaj dalej", en: "Resume" },
+  stop_reading: { pl: "Zakończ czytanie", en: "Stop reading" },
+  preparing_voice: { pl: "Przygotowuję głos…", en: "Getting the voice ready…" },
   no_voice: {
     pl: { pl: "Ta przeglądarka nie ma polskiego głosu.", en: "This browser has no Polish voice." },
     en: { pl: "Ta przeglądarka nie ma angielskiego głosu.", en: "This browser has no English voice." },

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { candidate } from "../candidate/index.ts";
-import { chooseVoice, lacksVoice, SPOKEN_MAX_CHARS, utterancesOf } from "../lib/speech.ts";
+import { chooseVoice, lacksVoice, type Place, readingOf, SPOKEN_MAX_CHARS, voicePiecesOf } from "../lib/speech.ts";
 import type { Answer, Language } from "../lib/types.ts";
 import { uiText } from "../lib/ui-text.ts";
 
@@ -24,10 +24,10 @@ function answerWith(parts: Partial<Answer>): Answer {
   };
 }
 
-const read = (parts: Partial<Answer>) => utterancesOf(answerWith(parts), texts);
+const read = (parts: Partial<Answer>) => readingOf(answerWith(parts), texts);
 const said = (parts: Partial<Answer>) =>
   read(parts)
-    .map(({ text }) => text)
+    .map(({ said }) => said)
     .join(" ");
 const saidOf = (point: string, language: Language = "pl") => said({ points: [point], language });
 
@@ -74,7 +74,47 @@ test("neither a quote nor a source nor a link is said", () => {
 
 test("an answer of the process mode, stored before it went, is read from its whole text", () => {
   const spoken = said({ process: { stage: "questions" }, text: "[Przykład]\nIle ich jest?\n- Od 02.2022" });
-  assertInOrder(spoken, ["[Przykład]", "Ile ich jest?", "lutego 2022 roku"]);
+  // The brackets, which ElevenLabs takes for a direction, go.
+  assertInOrder(spoken, ["Przykład", "Ile ich jest?", "lutego 2022 roku"]);
+  assert.doesNotMatch(spoken, /[[\]]/);
+});
+
+test("each sentence knows the words it is written in, and the first after a label the label too", () => {
+  const parts = {
+    points: ["Od 05.2023 uczy pływania. Zna np. Redis i skrót m.in. Do 2021 r. Ada testowała.\nDruga linia bez kropki"],
+    estimates: ["To jest realne. Potrwa tydzień."],
+    missing: ["Nie mam informacji o AWS.", "Nie mam informacji o Go."],
+    notices: ["„Tak.” O kwocie porozmawiacie osobno."],
+  };
+  const label = texts.estimate_label.pl;
+  const heading = uiText.missing_heading.pl;
+  const written: Record<string, string> = {
+    "points-0": parts.points[0],
+    "estimates-label": label,
+    "estimates-0": parts.estimates[0],
+    "missing-label": heading,
+    "missing-0": parts.missing[0],
+    "missing-1": parts.missing[1],
+    "notices-0": parts.notices[0],
+  };
+  const words = ({ part, start, end }: Place) => written[part].slice(start, end);
+  const sentences = read(parts);
+  assert.deepEqual(
+    sentences.map(({ places }) => places.map(words)),
+    [
+      ["Od 05.2023 uczy pływania."],
+      ["Zna np. Redis i skrót m.in. Do 2021 r. Ada testowała."],
+      ["Druga linia bez kropki"],
+      [label, "To jest realne."],
+      ["Potrwa tydzień."],
+      [heading, "Nie mam informacji o AWS."],
+      ["Nie mam informacji o Go."],
+      ["„Tak.”"],
+      ["O kwocie porozmawiacie osobno."],
+    ],
+  );
+  assert.equal(sentences[0].said, "Od maja 2023 roku uczy pływania.");
+  assert.equal(sentences[3].said, `${label}: To jest realne.`);
 });
 
 test("a date is said in words, in the case its preposition asks for", () => {
@@ -118,12 +158,12 @@ test("no piece is over 150 characters, and no word is lost", () => {
   const sentences = "Pierwsze zdanie jest krótkie. Drugie zdanie też nie jest długie. ".repeat(6).trim();
   const unbroken = "a".repeat(400);
   for (const point of [long, sentences, unbroken]) {
-    const pieces = read({ points: [point] }).map(({ text }) => text);
+    const pieces = read({ points: [point] }).flatMap(({ said: sentence }) => voicePiecesOf(sentence));
     assert.ok(pieces.every((piece) => piece.length > 0 && piece.length <= SPOKEN_MAX_CHARS));
     assert.equal(pieces.join("").replaceAll(" ", ""), point.replaceAll(" ", ""));
   }
   assert.equal(SPOKEN_MAX_CHARS, 150);
-  assert.ok(read({ points: [sentences] }).every(({ text }) => text.endsWith(".")));
+  assert.ok(voicePiecesOf(sentences).every((piece) => piece.endsWith(".")));
 });
 
 test("the best voice of the language is chosen, not the first", () => {

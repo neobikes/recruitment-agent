@@ -1,123 +1,18 @@
 "use client";
 
-import { useEffect, useId, useState, useSyncExternalStore } from "react";
-import { chooseVoice, lacksVoice, type Utterance, utterancesOf } from "../lib/speech.ts";
-import type { Answer, ChatTexts, Language, PerLanguage } from "../lib/types.ts";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { readingOf } from "../lib/speech.ts";
+import type { Answer, ChatTexts, Language, RatedPlace, Style } from "../lib/types.ts";
 import { uiText } from "../lib/ui-text.ts";
 import { IconButton } from "./icons.tsx";
+import { createReading, type ReadingState } from "./reading.ts";
+import { markIn } from "./reading-mark.ts";
 
-// An answer read aloud by a voice of the browser, after a press alone and one in the page at a time.
-
-/** The end of a reading is looked for this often: some voices never tell it. */
-const POLL_MS = 1000;
-/** A reading that has not begun by then has failed. */
-const START_WITHIN_MS = 3000;
-/** What the browser chooses a voice by when it lists none. */
-const LANGUAGE_TAGS: PerLanguage<string> = { pl: "pl-PL", en: "en-US" };
-
-type ReadingState =
-  | { at: "silent" }
-  /** `id` is the button's, `language` the answer's. */
-  | { at: "reading" | "no_voice" | "failed"; id: string; language: Language };
-
-const SILENT: ReadingState = { at: "silent" };
-
-/** Undefined where the browser cannot speak at all. */
-const synthesis = () => window.speechSynthesis as SpeechSynthesis | undefined;
-
-function createReading() {
-  let state = SILENT;
-  /** Ends what is being read; null when nothing is. */
-  let silence: (() => void) | null = null;
-  const listeners = new Set<() => void>();
-
-  function enter(next: ReadingState) {
-    silence?.();
-    silence = null;
-    state = next;
-    for (const listener of listeners) listener();
-  }
-  const stop = () => {
-    if (state !== SILENT) enter(SILENT);
-  };
-
-  function speak(speech: SpeechSynthesis, utterances: readonly Utterance[], onNoStart: () => void): () => void {
-    const voices = speech.getVoices();
-    let isWanted = true;
-    let hasStarted = false;
-    const queue = utterances.map(({ text, language }) => {
-      const utterance = new SpeechSynthesisUtterance(text);
-      const voice = chooseVoice(voices, language);
-      utterance.voice = voice;
-      utterance.lang = voice?.lang ?? LANGUAGE_TAGS[language];
-      utterance.onstart = () => {
-        hasStarted = true;
-      };
-      utterance.onend = () => {
-        if (isWanted && utterance === queue.at(-1)) stop();
-      };
-      // One that breaks later leaves nothing being said, which the polling sees.
-      utterance.onerror = () => {
-        if (isWanted && !hasStarted) onNoStart();
-      };
-      return utterance;
-    });
-    for (const utterance of queue) speech.speak(utterance);
-    const polling = setInterval(() => {
-      if (hasStarted && !speech.speaking && !speech.pending) stop();
-    }, POLL_MS);
-    const waiting = setTimeout(() => {
-      if (!hasStarted) onNoStart();
-    }, START_WITHIN_MS);
-    return () => {
-      isWanted = false;
-      clearInterval(polling);
-      clearTimeout(waiting);
-      speech.cancel();
-    };
-  }
-
-  return {
-    read: () => state,
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    /** Has to run inside the press: some browsers drop what is said outside one. */
-    start(id: string, language: Language, utterances: readonly Utterance[]) {
-      const speech = synthesis();
-      if (speech === undefined || lacksVoice(speech.getVoices(), language)) {
-        enter({ at: "no_voice", id, language });
-        return;
-      }
-      enter({ at: "reading", id, language });
-      // A list still empty by then has no voice to fail.
-      silence = speak(speech, utterances, () =>
-        enter({ at: speech.getVoices().length === 0 ? "no_voice" : "failed", id, language }),
-      );
-    },
-    stop,
-    /** Asks for the list of voices, which a browser may fill only then, and goes along with its changes. */
-    follow(): () => void {
-      const speech = synthesis();
-      if (speech === undefined) return () => {};
-      const changed = () => {
-        const voices = speech.getVoices();
-        if (state.at === "silent" || voices.length === 0) return;
-        const isLacking = lacksVoice(voices, state.language);
-        if (state.at === "reading" && isLacking) enter({ ...state, at: "no_voice" });
-        else if (state.at === "no_voice" && !isLacking) stop();
-      };
-      speech.getVoices();
-      speech.addEventListener("voiceschanged", changed);
-      return () => speech.removeEventListener("voiceschanged", changed);
-    },
-  };
-}
+// An answer read aloud, after a press alone and one in the page at a time: its buttons, its words and its mark.
 
 export type Reading = ReturnType<typeof createReading>;
+
+const SILENT: ReadingState = { at: "silent" };
 
 /** The one reading of the page. It ends when the page is left. */
 export function useReading(): Reading {
@@ -134,36 +29,116 @@ export function useReading(): Reading {
   return reading;
 }
 
-/** ▶ under an answer, and ■ while that answer is read, for a row that others share. Its texts are in the language of the screen. */
-export function ListenButton({
+/** What the page says of a reading; null when there is nothing to say. */
+function noteOf(state: Exclude<ReadingState, { at: "silent" }>, language: Language): string | null {
+  switch (state.at) {
+    case "no_voice":
+      return uiText.no_voice[state.language][language];
+    case "failed":
+      return uiText.reading_failed[language];
+    case "reading":
+      return state.isLate ? uiText.preparing_voice[language] : null;
+    case "paused":
+      return null;
+  }
+}
+
+export interface Listening {
+  /** For the element of the answer, in which the mark is made. */
+  answerId: string;
+  /** ▶, which pauses its reading and goes on with it. */
+  playButton: ReactNode;
+  /** ■, whose cell keeps its room while nothing is read. */
+  stopButton: ReactNode;
+  note: string | null;
+  /** Takes a note about a voice that did not read away. */
+  dismiss: () => void;
+}
+
+/** The reading of one version of an answer. The names of its buttons are in the language of the screen. */
+export function useListening({
   reading,
   answer,
+  style,
+  place: { conversationId, turn, style: styleName },
   texts,
   language,
+  onPress,
 }: {
   reading: Reading;
   answer: Answer;
+  style: Style;
+  place: RatedPlace;
   texts: ChatTexts;
   language: Language;
-}) {
+  /** ▶ is pressed, whatever it does then. */
+  onPress: () => void;
+}): Listening {
   const id = useId();
+  const answerId = `${id}-${styleName}`;
   const state = useSyncExternalStore(reading.subscribe, reading.read, () => SILENT);
-  const own = state.at !== "silent" && state.id === id ? state : null;
-  const isRead = own?.at === "reading";
-  const problem =
-    own?.at === "no_voice" ? uiText.no_voice[own.language] : own?.at === "failed" ? uiText.reading_failed : null;
-  return (
-    <>
+  const own = state.at !== "silent" && state.id === answerId ? state : null;
+  const open = own?.at === "reading" || own?.at === "paused" ? own : null;
+  const isOpen = open !== null;
+  const places = open?.places ?? null;
+  const isMarked = places !== null;
+
+  const mark = useRef<ReturnType<typeof markIn> | null>(null);
+  useLayoutEffect(() => {
+    const element = document.getElementById(answerId);
+    if (!isMarked || element === null) return;
+    const made = markIn(element);
+    mark.current = made;
+    return () => {
+      made.end();
+      mark.current = null;
+    };
+  }, [isMarked, answerId]);
+  // After every render: one that hides the numbers makes the text anew.
+  useLayoutEffect(() => {
+    if (places !== null) mark.current?.show(places);
+  });
+
+  const play = useRef<HTMLButtonElement>(null);
+  const stop = useRef<HTMLButtonElement>(null);
+  // ■ goes away under the focus; it still has it here.
+  useLayoutEffect(() => {
+    if (!isOpen && document.activeElement === stop.current) play.current?.focus();
+  }, [isOpen]);
+
+  useEffect(() => () => reading.leave(answerId), [reading, answerId]);
+
+  const isRead = open?.at === "reading";
+  const name = uiText[isRead ? "pause_reading" : isOpen ? "resume_reading" : "listen"][language];
+  return {
+    answerId,
+    playButton: (
       <IconButton
-        icon={isRead ? "stop" : "listen"}
-        name={uiText[isRead ? "stop_listening" : "listen"][language]}
-        className={isRead ? "active" : undefined}
+        ref={play}
+        icon={isRead ? "pause" : "listen"}
+        name={name}
+        className={isOpen ? "active" : undefined}
         onClick={() => {
-          if (isRead) reading.stop();
-          else reading.start(id, answer.language, utterancesOf(answer, texts));
+          onPress();
+          reading.press({
+            id: answerId,
+            place: { conversation_id: conversationId, turn, ...style },
+            language: answer.language,
+            sentences: readingOf(answer, texts),
+          });
         }}
       />
-      <span role="status">{problem?.[language]}</span>
-    </>
-  );
+    ),
+    stopButton: (
+      <IconButton
+        ref={stop}
+        icon="stop"
+        name={uiText.stop_reading[language]}
+        className={isOpen ? undefined : "absent"}
+        onClick={reading.stop}
+      />
+    ),
+    note: own === null ? null : noteOf(own, language),
+    dismiss: () => reading.dismiss(answerId),
+  };
 }

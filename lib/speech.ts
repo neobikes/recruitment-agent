@@ -1,3 +1,4 @@
+import { type Span, sentencesIn } from "./sentences.ts";
 import type { Answer, ChatTexts, Language, PerLanguage } from "./types.ts";
 import { uiText } from "./ui-text.ts";
 
@@ -5,12 +6,6 @@ import { uiText } from "./ui-text.ts";
 
 /** Some of the browsers' voices stop after about 14 seconds without a word of it; a piece this long takes 11. */
 export const SPOKEN_MAX_CHARS = 150;
-
-/** One piece of the reading. */
-export interface Utterance {
-  text: string;
-  language: Language;
-}
 
 type Case = "nominative" | "genitive" | "locative" | "instrumental";
 
@@ -99,6 +94,8 @@ const THOUSANDS = /(?<![\p{L}\d.,])\d{1,3}(?: \d{3})+(?!\d)/gu;
 const SLASH_AT_START = /(?<=^|[ (])\/(?=\p{L})/gu;
 const SLASH_BETWEEN = / \/ |(?<=[\p{L}\p{N})])\/(?=\p{L})/gu;
 const QUOTATION_MARKS = /["„”“«»]/gu;
+/** Words in them are a direction to ElevenLabs' voice, and it does not say them. */
+const SQUARE_BRACKETS = /[[\]]/gu;
 
 const WORDS: PerLanguage<{ and: string; to: string; link: string }> = {
   pl: { and: "i", to: "do", link: "link" },
@@ -130,6 +127,7 @@ function spoken(text: string, language: Language): string {
     .replace(SLASH_AT_START, "")
     .replace(SLASH_BETWEEN, ", ")
     .replace(QUOTATION_MARKS, "")
+    .replace(SQUARE_BRACKETS, "")
     .replace(/ ?& ?/gu, ` ${and} `);
   return NAMES.reduce((said, [name, asSaid]) => said.replaceAll(name, asSaid), written).trim();
 }
@@ -145,7 +143,8 @@ function endOfPiece(text: string): number {
   return space === -1 ? SPOKEN_MAX_CHARS : space;
 }
 
-function piecesOf(text: string): string[] {
+/** What is said in pieces that a voice of the browser reads to their end. */
+export function voicePiecesOf(text: string): string[] {
   const pieces: string[] = [];
   let rest = text;
   while (rest.length > SPOKEN_MAX_CHARS) {
@@ -156,22 +155,54 @@ function piecesOf(text: string): string[] {
   return rest === "" ? pieces : [...pieces, rest];
 }
 
+/** A sentence, or its label, on the screen: the paragraph that `AnswerText` marks with the name `part`, and where in its text. */
+export interface Place extends Span {
+  part: string;
+}
+
+/** One sentence of an answer as it is read. */
+export interface Sentence {
+  said: string;
+  /** What is marked while it is said: its label, where it opens a text that has one, and itself. */
+  places: Place[];
+}
+
+/** The paragraphs of an answer that are read, by the name each carries on the screen. */
+export const partName = (kind: "points" | "estimates" | "missing" | "notices", index: number | "label") =>
+  `${kind}-${index}`;
+/** The one paragraph of an answer of the process mode. */
+export const WHOLE_TEXT = "text";
+
 /**
  * An answer as it is read: in the order of the screen, each label before its text, with no quote, source or link. One of the
  * process mode, which only earlier versions had, is read from its whole text.
  */
-export function utterancesOf(answer: Answer, texts: Pick<ChatTexts, "estimate_label">): Utterance[] {
+export function readingOf(answer: Answer, texts: Pick<ChatTexts, "estimate_label">): Sentence[] {
   const { language, points, estimates, missing, notices, process, text } = answer;
-  const said =
-    process !== null
-      ? text.split("\n")
-      : [
-          ...points,
-          ...estimates.map((estimate) => `${texts.estimate_label[language]}: ${estimate}`),
-          ...(missing.length === 0 ? [] : [`${uiText.missing_heading[language]}: ${missing.join(" ")}`]),
-          ...notices,
-        ];
-  return said.flatMap((line) => piecesOf(spoken(line, language)).map((piece) => ({ text: piece, language })));
+  const sentences: Sentence[] = [];
+  const read = (part: string, written: string, label?: { part: string; text: string }) => {
+    for (const [at, span] of sentencesIn(written).entries()) {
+      const said = spoken(written.slice(span.start, span.end), language);
+      if (said === "") continue;
+      const place: Place = { part, ...span };
+      if (at > 0 || label === undefined) sentences.push({ said, places: [place] });
+      else {
+        const labelPlace: Place = { part: label.part, start: 0, end: label.text.length };
+        sentences.push({ said: `${spoken(label.text, language)}: ${said}`, places: [labelPlace, place] });
+      }
+    }
+  };
+  if (process !== null) {
+    read(WHOLE_TEXT, text);
+    return sentences;
+  }
+  points.forEach((point, index) => read(partName("points", index), point));
+  const estimateLabel = { part: partName("estimates", "label"), text: texts.estimate_label[language] };
+  estimates.forEach((estimate, index) => read(partName("estimates", index), estimate, estimateLabel));
+  const missingLabel = { part: partName("missing", "label"), text: uiText.missing_heading[language] };
+  missing.forEach((gap, index) => read(partName("missing", index), gap, index === 0 ? missingLabel : undefined));
+  notices.forEach((notice, index) => read(partName("notices", index), notice));
+  return sentences;
 }
 
 // The voice.
