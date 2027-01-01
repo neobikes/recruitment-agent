@@ -3,8 +3,9 @@ import { test } from "node:test";
 import { toAnswer } from "../lib/reply.ts";
 import { memoryStore } from "../lib/store.ts";
 import { PLAIN } from "../lib/style.ts";
-import type { Conversation, Quote } from "../lib/types.ts";
+import type { Conversation } from "../lib/types.ts";
 import { candidate } from "./fixture.ts";
+import { estimate, fact, gap, ground, reply } from "./replies.ts";
 
 /** A conversation as it was stored before a turn had a style, a note, rewrites and the quotes of each part. */
 const STORED_BEFORE = `{
@@ -46,7 +47,7 @@ test("a conversation stored before the new fields loads with their defaults", as
   const [turn] = before.turns;
   assert.deepEqual(await store.loadConversation(before.id), {
     ...before,
-    turns: [{ ...turn, answer: { ...turn.answer, grounds: null }, style: PLAIN, mind: null, restyled: [] }],
+    turns: [{ ...turn, answer: { ...turn.answer, opening: [], question_back: null, order: null, next: null, grounds: null }, style: PLAIN, mind: null, restyled: [], seconds: null }],
   });
 });
 
@@ -78,25 +79,42 @@ test("a conversation of the version before keeps its fields, and a failed exampl
 });
 
 test("each fact and each estimate names its own quotes among the sources", () => {
-  const writes: Quote = { fragment: 3, quote: "Ada pisze w TypeScripcie i Pythonie." };
-  const home: Quote = { fragment: 1, quote: "Ada mieszka w Toruniu." };
-  const sixWeeks: Quote = { fragment: 2, quote: "Pierwsza wersja Magazynu roślin powstała w 6 tygodni." };
+  const [writes, home, sixWeeks] = ["3.3", "1.2", "2.4"].map((id) => ground(id).pl);
   const answer = toAnswer(
-    {
-      language: "pl",
-      parts: [
-        { type: "estimate", quotes: [sixWeeks, writes], text: "Podobny program jest realny." },
-        { type: "fact", quotes: [writes], text: "Ada pisze w Pythonie." },
-        { type: "gap", quotes: [], text: "Nie mam informacji, czy Ada zna Javę." },
-        { type: "fact", quotes: [home, writes, home], text: "Ada mieszka w Toruniu i pisze w Pythonie." },
-      ],
-      notices: [],
-      links: [],
-    },
+    reply([
+      estimate("Podobny program jest realny.", "2.4", "3.3"),
+      fact("Ada pisze w Pythonie.", "3.3"),
+      gap("Nie mam informacji, czy Ada zna Javę."),
+      fact("Ada mieszka w Toruniu i pisze w Pythonie.", "1.2", "3.3", "1.2"),
+    ]),
     { candidate, question: "", usedNotices: [] },
   );
   const quotesOf = (parts: number[][] | undefined) => parts?.map((at) => at.map((index) => answer.sources[index].quote));
-  assert.deepEqual(answer.sources.map(({ quote }) => quote), [sixWeeks.quote, writes.quote, home.quote]);
-  assert.deepEqual(quotesOf(answer.grounds?.points), [[writes.quote], [home.quote, writes.quote]]);
-  assert.deepEqual(quotesOf(answer.grounds?.estimates), [[sixWeeks.quote, writes.quote]]);
+  assert.deepEqual(answer.sources.map(({ quote }) => quote), [sixWeeks, writes, home]);
+  assert.deepEqual(quotesOf(answer.grounds?.points), [[writes], [home, writes]]);
+  assert.deepEqual(quotesOf(answer.grounds?.estimates), [[sixWeeks, writes]]);
+});
+
+test("a conversation is stored with every field of its answers", async () => {
+  const before = JSON.parse(STORED_BEFORE) as Conversation;
+  const [turn] = before.turns;
+  const question = "a) W czym pisze? b) Zna Javę?";
+  const asks = ["W czym pisze?", "Zna Javę?"].map((words, at) => ({ words, kind: "plain" as const, label: at === 0 ? "a)" : "b)" }));
+  const given = reply([fact("In Python.", "3.3"), { ...gap("I have no information about Java."), answers: [1] }], {
+    language: "en",
+    isOther: true,
+    asks: [...asks, { words: "Zapytaj mnie.", kind: "ask_me", label: null }],
+    questionBack: "What do you need?",
+  });
+  const answer = { ...toAnswer(given, { candidate, question, usedNotices: [] }), next: ["work"] };
+  assert.ok(answer.opening.length > 0 && answer.order !== null && answer.question_back !== null && answer.sources[0].original);
+  const restyled = [{ style: { ...PLAIN, concise: true }, answer, costMicroUsd: 40, seconds: 2.4 }];
+  const full = {
+    ...before,
+    id: "c_2123456789012345678901",
+    turns: [{ ...turn, answer, style: PLAIN, mind: null, restyled, seconds: 4.1 }],
+  };
+  const store = memoryStore();
+  await store.createConversation(full, Date.now());
+  assert.deepEqual(await store.loadConversation(full.id), full);
 });

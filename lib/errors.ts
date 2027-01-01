@@ -28,7 +28,7 @@ export const ERRORS: Record<AgentErrorCode, { status: number; message: string }>
   conversation_not_found: { status: 404, message: "The conversation was not found." },
   conversation_busy: { status: 409, message: "The conversation is answering a previous question." },
   message_too_long: { status: 413, message: "The message is longer than 2000 characters." },
-  mind_too_long: { status: 413, message: "The note in mind is longer than 300 characters." },
+  mind_too_long: { status: 413, message: "The hint in mind is longer than 300 characters." },
   conversation_limit: { status: 422, message: "The conversation has reached its limit of 20 questions." },
   rate_limited: { status: 429, message: "Too many questions in a short time." },
   quota_exhausted: { status: 429, message: "The daily limit of this link is used up." },
@@ -37,16 +37,40 @@ export const ERRORS: Record<AgentErrorCode, { status: number; message: string }>
   service_unavailable: { status: 503, message: "The service is unavailable." },
 };
 
-export function errorResponse(code: AgentErrorCode, options: { retryAfterS?: number } = {}): Response {
-  const { status, message } = ERRORS[code];
+/** The field a request is refused for, by the name its sender knows, and what is wrong with it: “is missing”. */
+export interface WrongField {
+  name: string;
+  problem: string;
+}
+
+export interface ErrorDetails {
+  /** Needed by `rate_limited` and `quota_exhausted`. */
+  retryAfterS?: number;
+  /** Of an `invalid_request` for which one field is to blame. */
+  wrong?: WrongField;
+}
+
+/** An error as a program reads it, the same over REST, MCP and A2A. */
+export interface ErrorBody {
+  code: AgentErrorCode;
+  message: string;
+  field?: string;
+  retry_after?: number;
+}
+
+export function errorBody(code: AgentErrorCode, { retryAfterS, wrong }: ErrorDetails = {}): ErrorBody {
+  const { message } = ERRORS[code];
+  if (wrong !== undefined) return { code, message: `The field "${wrong.name}" ${wrong.problem}.`, field: wrong.name };
+  if (code !== "rate_limited" && code !== "quota_exhausted") return { code, message };
+  if (retryAfterS === undefined) throw new Error(`${code} needs retryAfterS`);
+  return { code, message, retry_after: Math.max(1, Math.ceil(retryAfterS)) };
+}
+
+export function errorResponse(code: AgentErrorCode, details: ErrorDetails = {}): Response {
+  const { status } = ERRORS[code];
   const headers = new Headers();
-  const body: { code: AgentErrorCode; message: string; retry_after?: number } = { code, message };
-  if (code === "rate_limited" || code === "quota_exhausted") {
-    if (options.retryAfterS === undefined) throw new Error(`${code} needs retryAfterS`);
-    const retryAfter = Math.max(1, Math.ceil(options.retryAfterS));
-    body.retry_after = retryAfter;
-    headers.set("Retry-After", String(retryAfter));
-  }
+  const body = errorBody(code, details);
+  if (body.retry_after !== undefined) headers.set("Retry-After", String(body.retry_after));
   if (status === 401) {
     const invalid = code === "invalid_credential" || code === "expired_credential";
     headers.set(

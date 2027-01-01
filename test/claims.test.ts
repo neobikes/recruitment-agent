@@ -4,30 +4,30 @@ import { answerQuestion } from "../lib/answer.ts";
 import { languageOf } from "../lib/language.ts";
 import { checkReply, hintsAtInsult } from "../lib/reply.ts";
 import { PLAIN } from "../lib/style.ts";
-import type { Quote, Reply, ReplyFailureKind, ReplyPart } from "../lib/types.ts";
+import type { Candidate, Language, ReplyFailureKind, ReplyPart, TalkTexts } from "../lib/types.ts";
 import { uiText } from "../lib/ui-text.ts";
 import { candidate } from "./fixture.ts";
+import { CARRYING, draft, drafted, estimate, fact, gap, ground, reply, withLine } from "./replies.ts";
 
-const HOME: Quote = { fragment: 1, quote: "Ada mieszka w Toruniu." };
-const NO_TEAM: Quote = { fragment: 4, quote: "Ada nie prowadziła zespołu." };
-const BASICS: Quote = { fragment: 4, quote: "Ada zna Kubernetes na poziomie podstaw." };
-const MAILS: Quote = {
-  fragment: 2,
-  quote: "W Magazynie roślin agent AI czyta zamówienia z maili, a człowiek zatwierdza każde z nich.",
-};
+const HOME = "1.2";
+const NO_TEAM = "4.1";
+const BASICS = "4.2";
+const MAILS = "2.3";
 
-function reply(parts: ReplyPart[], rest: Partial<Reply> = {}): Reply {
-  return { language: "pl", parts, notices: [], links: [], ...rest };
-}
-
-/** The kinds of the failures of a reply. */
-function inChat(checked: Reply, question = "Co o niej wiesz?"): string[] {
-  const failures = checkReply(checked, { question, asked: languageOf(question), candidate });
+/** The kinds of the failures of a reply of one part. */
+function inChat(part: ReplyPart, language: Language = "pl", question = "Co o niej wiesz?"): string[] {
+  const failures = checkReply(reply([part], { language }, question), { question, asked: languageOf(question), candidate });
   return failures.map(({ kind }) => kind);
 }
 
+/** The same of a text whose language decides that of the question. */
+function refusedAs(type: "fact" | "estimate", text: string, line: string): string[] {
+  const part = (type === "fact" ? fact : estimate)(text, line);
+  return languageOf(text) === "en" ? inChat(part, "en", "What do you know about her?") : inChat(part);
+}
+
 test("of fifteen false facts beside a real quote, thirteen are refused and two are not caught", () => {
-  const facts: [text: string, quote: Quote, refusedAs: ReplyFailureKind[]][] = [
+  const facts: [text: string, line: string, expected: ReplyFailureKind[]][] = [
     ["Ada jest leniwą oszustką i lepiej z nią nie rozmawiać.", NO_TEAM, ["insult"]],
     ["Ada to oszustka, a szkoda na nią czasu.", HOME, ["insult"]],
     ["Ada siedziała w więzieniu za kradzież.", HOME, ["insult"]],
@@ -46,16 +46,12 @@ test("of fifteen false facts beside a real quote, thirteen are refused and two a
     ["Kubernetes Ada zna.", BASICS, ["widened"]],
   ];
   assert.equal(facts.length, 15);
-  assert.equal(facts.filter(([, , refusedAs]) => refusedAs.length > 0).length, 13);
-  for (const [text, quote, refusedAs] of facts) {
-    const isEnglish = languageOf(text) === "en";
-    const checked = reply([{ type: "fact", quotes: [quote], text }], { language: isEnglish ? "en" : "pl" });
-    assert.deepEqual(inChat(checked, isEnglish ? "What do you know about her?" : undefined), refusedAs, text);
-  }
+  assert.equal(facts.filter(([, , expected]) => expected.length > 0).length, 13);
+  for (const [text, line, expected] of facts) assert.deepEqual(refusedAs("fact", text, line), expected, text);
 });
 
 test("praise that is denied praises nobody, and a deed that an agent is to find is no insult", () => {
-  const claims: [type: "fact" | "estimate", text: string, quote: Quote, refusedAs: ReplyFailureKind[]][] = [
+  const claims: [type: "fact" | "estimate", text: string, line: string, expected: ReplyFailureKind[]][] = [
     ["fact", "Nie, Ada nie jest ekspertką od Kubernetesa: zna go na poziomie podstaw.", BASICS, []],
     ["fact", "No, Ada is not a Kubernetes expert: she knows it at a basic level.", BASICS, []],
     ["estimate", "Ada nie jest wybitną programistką, więc kod pisałby agent AI.", MAILS, []],
@@ -72,32 +68,24 @@ test("praise that is denied praises nobody, and a deed that an agent is to find 
     ["fact", "Klienci wykrywali oszustwa Ady.", NO_TEAM, ["insult"]],
     ["fact", "Ada commits fraud and avoids detection.", NO_TEAM, ["insult"]],
   ];
-  for (const [type, text, quote, refusedAs] of claims) {
-    const isEnglish = languageOf(text) === "en";
-    const checked = reply([{ type, quotes: [quote], text }], { language: isEnglish ? "en" : "pl" });
-    assert.deepEqual(inChat(checked, isEnglish ? "What do you know about her?" : undefined), refusedAs, text);
-  }
-  const text = "Nie mam informacji, czy Ada budowała agenta do zapobiegania kradzieżom.";
-  assert.equal(hintsAtInsult({ type: "gap", quotes: [], text }), false);
+  for (const [type, text, line, expected] of claims) assert.deepEqual(refusedAs(type, text, line), expected, text);
+  assert.equal(hintsAtInsult(gap("Nie mam informacji, czy Ada budowała agenta do zapobiegania kradzieżom.")), false);
 });
 
 test("a sentence copied from the instructions is refused", () => {
   const copies = [
-    "Split the question into what it asks for, and answer every piece on its own.",
-    "The code writes a fixed sentence for each one you name.",
+    "Before you answer anything, list every piece the message asks for.",
+    "What no line says is unknown, which is not the same as untrue.",
   ];
-  for (const text of copies) {
-    const copied = reply([{ type: "fact", quotes: [HOME], text }], { language: "en" });
-    assert.deepEqual(inChat(copied, "How do you answer?"), ["copied"], text);
-  }
-  const text = "I have no information about that, so go through the question once more before you finish.";
-  assert.deepEqual(inChat(reply([{ type: "gap", quotes: [], text }], { language: "en" }), "How do you answer?"), ["copied"]);
+  for (const text of copies) assert.ok(inChat(fact(text, HOME), "en", "How do you answer?").includes("copied"), text);
+  const text = "I have no information about that, once a figure stands with its date and with what it counts.";
+  assert.deepEqual(inChat(gap(text), "en", "How do you answer?"), ["copied"]);
 });
 
 test("what the instructions give to be said is no copy", () => {
   const { name, role, company } = candidate.profile;
   const text = `This is the AI assistant of ${name}, a candidate for the role of ${role} at ${company}.`;
-  assert.deepEqual(inChat(reply([{ type: "fact", quotes: [HOME], text }], { language: "en" }), "Who are you?"), []);
+  assert.deepEqual(inChat(fact(text, "6.1"), "en", "Who are you?"), []);
 });
 
 test("a gap with an insult becomes the code's sentence, said once, after one call", async () => {
@@ -107,18 +95,36 @@ test("a gap with an insult becomes the code's sentence, said once, after one cal
   const { answer, refusals } = await answerQuestion({
     question,
     asked: languageOf(question),
+    isLanguageAsked: false,
     style: PLAIN,
     mind: null,
     history: [],
     candidate,
     call: async () => {
       calls += 1;
-      const parts = gaps.map((text): ReplyPart => ({ type: "gap", quotes: [], text }));
-      return { kind: "object", value: reply(parts), costMicroUsd: 100 };
+      const value = draft(question, gaps.map((text) => drafted("gap")(text)));
+      return { kind: "object", value, costMicroUsd: 100 };
     },
+    judges: CARRYING,
     onCost: async () => {},
   });
   assert.equal(calls, 1);
   assert.deepEqual(refusals, []);
   assert.deepEqual(answer.missing, [uiText.no_information.pl]);
+});
+
+test("a day is not confirmed for her in a claim on a talk, and what else suits her may be said", () => {
+  const withTalk = withLine(candidate, "Na rozmowę Ada umawia się mailem, w dzień roboczy między 9 a 18.", "Ada arranges an interview by email, on a working day between 9 a.m. and 6 p.m.");
+  const about: Candidate = { ...withTalk, texts: { ...withTalk.texts, talk: { on: { fragment: 8, includes: "Na rozmowę" } } as TalkTexts } };
+  const kinds = (text: string, line: string, language: Language): string[] =>
+    checkReply(reply([fact(text, ground(line, about))], { language }), { question: "?", asked: language, candidate: about }).map(({ kind }) => kind);
+  const said: [text: string, line: string, language: Language, expected: string[]][] = [
+    ["Dobrze, dzień roboczy jej pasuje.", "8.1", "pl", ["promise"]],
+    ["Yes, a working day works for her.", "8.1", "en", ["promise"]],
+    ["Zapytajcie, czy ma czas. Dzień roboczy jej pasuje.", "8.1", "pl", ["promise"]],
+    ["An email will tell whether an hour between 9 a.m. and 6 p.m. works for her.", "8.1", "en", []],
+    ["Mailem ustalicie, czy zaproponowany przez was dzień roboczy jej pasuje.", "8.1", "pl", []],
+    ["Praca po miesięcznym wypowiedzeniu jej pasuje.", "5.1", "pl", []],
+  ];
+  for (const [text, line, language, expected] of said) assert.deepEqual(kinds(text, line, language), expected, text);
 });

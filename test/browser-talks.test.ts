@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { POST as postChat } from "../app/api/chat/route.ts";
 import { CONVERSATION_COOKIE, SESSION_COOKIE, TALK_COOKIE_PREFIX } from "../lib/auth.ts";
 import { browserTalks } from "../lib/browser-talks.ts";
@@ -77,22 +77,25 @@ test("a browser lists what it asked, last asked first, and opens those conversat
   assert.deepEqual(await browserTalks("people", cookies, null), { talks: [], opened: null });
 });
 
-test("the cookie that lists a conversation ends with it, or with the access when that is sooner", async () => {
+test("the cookie that lists a conversation ends with it, or with the access when that is sooner", async (t) => {
+  // Stopped, so that the seconds left are exact however long the answers take.
+  mock.timers.enable({ apis: ["Date"], now: NOW_S * 1000 });
+  t.after(() => mock.timers.reset());
   modelGives(...Array.from({ length: 3 }, () => chatReply([FACT])));
   const visitor = browser("lasting", NOW_S + 60 * DAY_S);
   const { id, set } = await visitor.ask({ message: "Pytanie?" });
   const name = `${TALK_COOKIE_PREFIX}${id}`;
-  assert.ok(Math.abs(maxAgeOf(set, name) - CONVERSATION_TTL_S) <= 5);
+  assert.equal(maxAgeOf(set, name), CONVERSATION_TTL_S);
 
   // A later question moves no end: the record keeps the one it began with.
   const conversation = await store().loadConversation(id);
   assert.ok(conversation);
   await store().saveConversation({ ...conversation, createdAt: new Date((NOW_S - 10 * DAY_S) * 1000).toISOString() });
   const later = await visitor.ask({ message: "I dalej?", conversation_id: id });
-  assert.ok(Math.abs(maxAgeOf(later.set, name) - (CONVERSATION_TTL_S - 10 * DAY_S)) <= 5);
+  assert.equal(maxAgeOf(later.set, name), CONVERSATION_TTL_S - 10 * DAY_S);
 
   const short = await browser("leaving", NOW_S + DAY_S).ask({ message: "Pytanie?" });
-  assert.ok(Math.abs(maxAgeOf(short.set, `${TALK_COOKIE_PREFIX}${short.id}`) - DAY_S) <= 5);
+  assert.equal(maxAgeOf(short.set, `${TALK_COOKIE_PREFIX}${short.id}`), DAY_S);
 });
 
 test("a program's answer sets no cookie", async () => {

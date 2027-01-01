@@ -100,6 +100,14 @@ export function promises(name: string): RegExp {
   );
 }
 
+/** Every place where something suits the candidate: „środa mu pasuje”, “Thursday works for him”. */
+export function suits(name: string): RegExp {
+  return new RegExp(
+    terms(`(?:mu|jej|${name}) pasuj-`, `pasuj- (?:mu|jej|${name})`, `(?:works|is fine|is good) for (?:him|her|${name})`),
+    "giu",
+  );
+}
+
 /** That somebody can do or knows a thing, unless it is denied: „czego nie umie”, “doesn't know”. */
 export const KNOWS = new RegExp(
   `(?<!(?:${START}(?:nie|not)|n't) (?:\\p{L}+ )?)` +
@@ -121,4 +129,27 @@ export const BASIC = list(
   ...wordsOf("podstaw- głębiej basic- fundamentals beginner- deeper"),
   "entry[ -]level",
   "in depth",
+);
+
+/** That something has not started yet: a denial that „przed premierą” alone carries. */
+export const NOT_LAUNCHED = new RegExp(
+  terms(
+    "nie (?:\\p{L}+ )?(?:ruszył|wystartował|zadebiutował)\\p{L}*",
+    "nie (?:miał\\p{L}*|było) (?:\\p{L}+ )?premiery",
+    "(?:hasn't|has not|have not|haven't|is not|isn't|not)(?: yet)?(?: been)? launched(?: yet)?",
+  ),
+  "giu",
+);
+/** That something is before its launch, in any of the words for it. */
+export const BEFORE_LAUNCH = new RegExp(
+  `${terms("przed (?:premierą|startem)", "(?:before|pre)[ -](?:(?:its|the) )?launch")}|${NOT_LAUNCHED.source}`,
+  "iu",
+);
+/** That nobody real uses it yet: said in place of the launch, or beside it. */
+export const TESTS_ALONE = list(
+  "(?:szko(?:ły|łach|łami)|skle(?:py|pach|pami)|firm(?:y|ach|ami)|kont(?:a|ach|ami)) testow-",
+  "testow- (?:szko|kont)-",
+  "test (?:schools|shops|companies|accounts|ones)",
+  "żadn- prawdziw-",
+  "no real",
 );

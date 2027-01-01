@@ -1,5 +1,5 @@
 import "server-only";
-import type { AgentErrorCode } from "./errors.ts";
+import type { AgentErrorCode, ErrorDetails } from "./errors.ts";
 import { CONVERSATION_TTL_S } from "./limits.ts";
 import { AgentPaused, UpstreamFailed } from "./model.ts";
 import { store, StoreUnavailable } from "./store.ts";
@@ -7,10 +7,9 @@ import type { Conversation } from "./types.ts";
 
 // What a turn and a rewrite share: a stored conversation held by one of them at a time, and how each says no.
 
-export interface Refused {
+export interface Refused extends ErrorDetails {
   ok: false;
   code: AgentErrorCode;
-  retryAfterS?: number;
 }
 
 export function refused(code: AgentErrorCode): Refused {
@@ -23,6 +22,12 @@ export function refusalOf(error: unknown): Refused {
   if (error instanceof UpstreamFailed) return refused("upstream_error");
   if (error instanceof StoreUnavailable) return refused("service_unavailable");
   throw error;
+}
+
+/** Begins to measure an answer; what it returns gives the seconds since, to a tenth. */
+export function stopwatch(): () => number {
+  const beganMs = performance.now();
+  return () => Math.round((performance.now() - beganMs) / 100) / 10;
 }
 
 const CONVERSATION_ID = /^c_[A-Za-z0-9_-]{22}$/;

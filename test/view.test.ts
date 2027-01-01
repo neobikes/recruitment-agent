@@ -15,7 +15,11 @@ const ANSWER: Answer = {
   points: ["Odpowiedź."],
   estimates: [],
   missing: [],
+  opening: [],
   notices: [],
+  question_back: null,
+  order: null,
+  next: null,
   sources: [],
   grounds: { points: [[]], estimates: [] },
   links: [],
@@ -33,6 +37,7 @@ function turn(fields: Partial<Turn> = {}): Turn {
     answer: ANSWER,
     restyled: [],
     costMicroUsd: 10_340,
+    seconds: null,
     refusals: [],
     ...fields,
   };
@@ -63,8 +68,8 @@ test("a recipient's conversations are all in its own list, under any number of n
 });
 
 test("a view holds its recipient's conversations alone, without what is kept from it, and its costs add up", async () => {
-  const friendly = { style: { concise: false, friendly: true }, answer: ANSWER, costMicroUsd: 149 };
-  const first = turn({ question: "Pierwsze?", refusals: ["a-refusal"], mind: "jestem CTO", restyled: [friendly] });
+  const friendly = { style: { concise: false, friendly: true }, answer: ANSWER, costMicroUsd: 149, seconds: 2.4 };
+  const first = turn({ question: "Pierwsze?", refusals: ["a-refusal"], mind: "jestem CTO", seconds: 4.1, restyled: [friendly] });
   const mine = await stored("reader", 5, [first, turn(), turn(), turn()]);
   const later = await stored("reader", 3);
   const foreign = await stored("somebody-else", 4, [turn({ question: "Cudze pytanie?" })]);
@@ -84,6 +89,7 @@ test("a view holds its recipient's conversations alone, without what is kept fro
   assert.ok(opened);
   assert.deepEqual([opened.newer, opened.older, opened.conversation.title], [later.id, null, "Pierwsze?"]);
   const [{ mind, first: version, rewrites }] = opened.turns;
+  assert.deepEqual([version.seconds, rewrites[0].seconds, opened.turns[1].first.seconds], [4.1, 2.4, null]);
   assert.deepEqual([mind, version.rating, rewrites[0].rating?.comment], ["jestem CTO", undefined, "nie o to"]);
 
   for (const id of [foreign.id, "c_made-up", ""]) assert.equal(await viewConversation("reader", id), null);

@@ -14,7 +14,11 @@ function answerWith(parts: Partial<Answer>): Answer {
     points: [],
     estimates: [],
     missing: [],
+    opening: [],
     notices: [],
+    question_back: null,
+    order: null,
+    next: null,
     sources: [],
     grounds: null,
     links: [],
@@ -60,6 +64,16 @@ test("an estimate is said after its label, a gap after its heading, and a notice
       parts.notices[0],
     ]);
   }
+});
+
+test("in a list the label of an estimate is said before it, from its place after the text", () => {
+  const estimates = ["b) To jest realne."];
+  const label = texts.estimate_label.pl;
+  const order = [{ kind: "points", index: 0 }, { kind: "estimates", index: 0 }] as const;
+  const [, sentence] = read({ points: ["a) Buduje programy."], estimates, order: [...order] });
+  assertInOrder(sentence.said, [label, "To jest realne."]);
+  const [place] = sentence.places;
+  assert.equal(`${estimates[0]} (${label})`.slice(place.start, place.end), label);
 });
 
 test("neither a quote nor a source nor a link is said", () => {

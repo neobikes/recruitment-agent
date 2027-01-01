@@ -12,6 +12,11 @@ import { installPackages, root } from "./install.mjs";
 const NEXT = "node_modules/next/dist/bin/next";
 const TSC = "node_modules/typescript/bin/tsc";
 
+/** The files of this folder that match, without what is installed or built. */
+function filesOf(pattern) {
+  return globSync(pattern, { cwd: root, exclude: (name) => /(?:^|[\\/])(?:node_modules|\.next)$/.test(name) }).sort();
+}
+
 function node(...args) {
   const { status, signal, error } = spawnSync(process.execPath, args, { cwd: root, stdio: "inherit" });
   if (error) throw error;
@@ -21,9 +26,9 @@ function node(...args) {
 function runTests(named) {
   const missing = named.filter((file) => !existsSync(join(root, file)));
   if (missing.length > 0) throw new Error(`no such file: ${missing.join(", ")}`);
-  const files = named.length > 0 ? named : globSync("{test,candidate,owner}/**/*.test.ts", { cwd: root }).sort();
+  const files = named.length > 0 ? named : filesOf("**/*.test.ts");
   // Without a file `node --test` would look for tests by its own patterns.
-  if (files.length === 0) throw new Error("no *.test.ts under test/, candidate/ or owner/");
+  if (files.length === 0) throw new Error("no *.test.ts in this folder");
   // The condition lets a test import a module that has `server-only`.
   node("--conditions=react-server", "--test", ...files);
 }
@@ -49,7 +54,7 @@ const { build, all, files } = options;
 
 step("install", installPackages);
 step("next typegen", () => node(NEXT, "typegen"));
-step("tsc", () => node(TSC, "--noEmit"));
+for (const config of filesOf("**/tsconfig.json")) step(`tsc -p ${config}`, () => node(TSC, "--noEmit", "-p", config));
 if (all) step("tests", () => runTests([]));
 else if (files.length > 0 || !build) step("tests", () => runTests(files));
 if (build || all) step("next build", () => node(NEXT, "build"));

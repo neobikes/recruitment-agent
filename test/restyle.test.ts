@@ -7,31 +7,34 @@ import { SESSION_COOKIE } from "../lib/auth.ts";
 import { warsawDay } from "../lib/limits.ts";
 import { rewriteInstructions, rewriteManner } from "../lib/manner.ts";
 import { rewordingFindings } from "../lib/rewording.ts";
+import { sentencesIn } from "../lib/sentences.ts";
 import { store } from "../lib/store.ts";
 import { PLAIN } from "../lib/style.ts";
 import type {
   ChatRequest,
   Conversation,
-  ReplyPart,
   RestyledPayload,
   RestyleRequest,
   Style,
   WebAnswerPayload,
 } from "../lib/types.ts";
-import { chatReply, FACT, FILTERED, GAP, modelGives, tokenOf } from "./anthropic.ts";
+import { chatReply, FACT, FILTERED, GAP, modelGives, QUESTION, tokenOf } from "./anthropic.ts";
+import { type DraftPart, drafted } from "./replies.ts";
 
 const ORIGIN = "https://assistant.example.com";
-const QUESTION = "Czym się zajmuje ta osoba i czy zna się na żeglarstwie?";
 const CONCISE: Style = { concise: true, friendly: false };
 const { profile, texts } = candidate;
+const words = (text: string): number => text.split(/\s+/).length;
+/** The most words the model is told for a long piece. */
+const wanted = (text: string): number => Math.floor(words(text) * 0.6);
 
-const ESTIMATE: ReplyPart = {
+const ESTIMATE: DraftPart = {
+  ...FACT,
   type: "estimate",
-  quotes: FACT.quotes,
   text: "Podobne zadanie jest więc w zasięgu na poziomie podstaw.",
 };
 const SHORT = {
-  fact: `Krótko: ${FACT.text}`,
+  fact: sentencesIn(FACT.text).length > 1 ? FACT.text.slice(0, sentencesIn(FACT.text)[0].end).trim() : `Krótko: ${FACT.text}`,
   estimate: "Podobne zadanie: w zasięgu, na poziomie podstaw.",
   gap: "Żeglarstwo: nie mam informacji.",
 };
@@ -97,7 +100,7 @@ test("the last answer gets new words on the same sources, and a style that is th
       text: [SHORT.fact, `${SHORT.estimate} (${label})`, SHORT.gap].join("\n"),
     },
   });
-  const quotes = FACT.quotes.map(({ quote }) => quote);
+  const quotes = first.sources.map(({ quote }) => quote);
   assert.deepEqual(requests[1].system.map(({ text }) => text), [rewriteInstructions(profile)]);
   assert.deepEqual(requests[1].messages.map(({ role, content }) => [role, content[0].text]), [
     [
@@ -106,13 +109,13 @@ test("the last answer gets new words on the same sources, and a style that is th
         question: QUESTION,
         language: "pl",
         pieces: [
-          { kind: "fact", text: FACT.text, quotes },
+          { kind: "fact", text: FACT.text, quotes, ...(words(FACT.text) >= 12 && { most_words: wanted(FACT.text) }) },
           { kind: "estimate", text: ESTIMATE.text, quotes },
           { kind: "gap", text: GAP.text, quotes: [] },
         ],
       }),
     ],
-    ["system", rewriteManner(CONCISE, profile)],
+    ["system", rewriteManner(CONCISE)],
   ]);
 
   assert.deepEqual(await restyled(payload, CONCISE, recipient), short);
@@ -124,22 +127,23 @@ test("the last answer gets new words on the same sources, and a style that is th
   assert.equal(turns.length, 1);
   assert.deepEqual(turns[0].answer, first);
   assert.deepEqual(turns[0].restyled.map(({ style, costMicroUsd }) => [style, costMicroUsd]), [
-    [CONCISE, 300],
+    [CONCISE, 600],
   ]);
-  assert.equal(costMicroUsd, 600);
+  assert.equal(costMicroUsd, 1200);
+  assert.equal(typeof turns[0].restyled[0].seconds, "number");
 });
 
-test("a text that loses a limit goes back once with the reason, and then its piece keeps its words", async () => {
+test("a text that loses a limit goes back with the reason until the calls end, and then its piece keeps its words", async () => {
   const lost = { texts: [SHORT.fact, "Podobne zadanie: w zasięgu.", SHORT.gap] };
-  const requests = modelGives(chatReply([FACT, ESTIMATE, GAP]), lost, lost);
+  const requests = modelGives(chatReply([FACT, ESTIMATE, GAP]), lost, lost, lost);
   const first = await answered({ message: QUESTION });
   const { answer } = await restyled(first, CONCISE);
   assert.deepEqual(answer.estimates, [ESTIMATE.text]);
   assert.deepEqual([answer.points, answer.missing], [[SHORT.fact], [SHORT.gap]]);
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 4);
   const refusal = requests[2].messages.at(-1)?.content[0].text ?? "";
-  assert.match(refusal, /text 2, it no longer says that it is at a basic level\. Give all 3 texts again/);
-  assert.equal((await stored(first.conversation_id)).turns[0].restyled[0].costMicroUsd, 600);
+  assert.match(refusal, /text 2, it no longer says that it is at a basic level, as „podstaw\.” does\. Give all 3 texts again/);
+  assert.equal((await stored(first.conversation_id)).turns[0].restyled[0].costMicroUsd, 1800);
 
   // The provider's filter may stop the second call: what passed in the first stays.
   modelGives(chatReply([FACT, ESTIMATE]), { texts: lost.texts.slice(0, 2) }, FILTERED);
@@ -147,8 +151,20 @@ test("a text that loses a limit goes back once with the reason, and then its pie
   assert.deepEqual([kept.points, kept.estimates], [[SHORT.fact], [ESTIMATE.text]]);
 });
 
+test("a short version that is not much shorter goes back, and the shorter one is shown", async () => {
+  // Twice nearly the same: long in every candidate.
+  const long: DraftPart = { ...FACT, text: `${FACT.text} Tak: ${FACT.text}` };
+  const almost = long.text.slice(0, long.text.lastIndexOf(" "));
+  const requests = modelGives(chatReply([long]), { texts: [almost] }, { texts: [SHORT.fact] });
+  const first = await answered({ message: QUESTION });
+  assert.deepEqual((await restyled(first, CONCISE)).answer.points, [SHORT.fact]);
+  // What is shown of it has lost the sentences said twice.
+  const reason = `text 1, it has ${words(almost)} words, and at most ${wanted(first.points[0])} are wanted`;
+  assert.ok(requests[2].messages.at(-1)?.content[0].text.includes(reason));
+});
+
 test("a rewrite may not drop a word that makes the piece smaller", () => {
-  const context = { language: "pl", exempt: [], known: [] } as const;
+  const context = { language: "pl", exempt: [], known: [], isShorter: true } as const;
   const lost: [before: string, after: string][] = [
     ["Zagląda tam prawie codziennie.", "Zagląda tam codziennie."],
     ["Pomaga przy tym dorywczo od wiosny.", "Pomaga przy tym od wiosny."],
@@ -171,7 +187,7 @@ test("the answer the page names is rewritten, not a later one it never got", asy
 });
 
 test("a rewrite of which no text passes is an error, and nothing of it is stored", async () => {
-  modelGives(chatReply([GAP]), { texts: [] }, { texts: [GAP.text, GAP.text] });
+  modelGives(chatReply([GAP]), { texts: [] }, { texts: [GAP.text, GAP.text] }, { texts: [] });
   const { conversation_id, turn } = await answered({ message: QUESTION });
   const before = await stored(conversation_id);
   await refused(await ask({ conversation_id, turn, concise: true }), 502, "upstream_error");
@@ -179,7 +195,7 @@ test("a rewrite of which no text passes is an error, and nothing of it is stored
 });
 
 test("an English answer to a Polish question is rewritten in English", async () => {
-  const gap: ReplyPart = { type: "gap", quotes: [], text: "I have no information about sailing." };
+  const gap = drafted("gap")("I have no information about sailing.");
   const requests = modelGives(chatReply([gap], { language: "en" }), { texts: ["Sailing: I have no information."] });
   const first = await answered({ message: QUESTION, mind: "odpowiadaj po angielsku" });
   const { answer } = await restyled(first, CONCISE);
@@ -190,7 +206,7 @@ test("an English answer to a Polish question is rewritten in English", async () 
 });
 
 test("only the conversation's own visitor, signed in on the page, gets a rewrite, and only of an answer with pieces", async () => {
-  const requests = modelGives(chatReply([FACT]), chatReply([], { notices: ["thanks"] }));
+  const requests = modelGives(chatReply([FACT]), chatReply([], { kinds: ["thanks"] }));
   const { conversation_id, turn } = await answered({ message: QUESTION });
   const body: RestyleRequest = { conversation_id, turn, concise: true };
   await refused(await ask(body, "somebody-else"), 404, "conversation_not_found");

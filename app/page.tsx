@@ -4,6 +4,7 @@ import { candidate } from "../candidate/index.ts";
 import { photo as portrait } from "../candidate/photo.ts";
 import { Chat, type ChatProps, type StoredConversation } from "../components/chat.tsx";
 import { Door } from "../components/door.tsx";
+import { LanguageSwitch } from "../components/language-switch.tsx";
 import { screenLanguage } from "../components/screen-language.ts";
 import { nowS } from "../lib/auth.ts";
 import { browserTalks } from "../lib/browser-talks.ts";
@@ -46,12 +47,12 @@ async function shown(conversation: Conversation): Promise<StoredConversation> {
 async function conversations(
   recipient: string,
   wanted: string | null,
-): Promise<Pick<ChatProps, "talks" | "stored" | "isGone">> {
-  const { talks, opened } = await browserTalks(recipient, (await cookies()).getAll(), wanted);
+): Promise<Pick<ChatProps, "talks" | "stored" | "missing">> {
+  const { talks, opened, isUnreadable } = await browserTalks(recipient, (await cookies()).getAll(), wanted);
   return {
     talks,
     stored: opened === null ? null : await shown(opened),
-    isGone: wanted !== null && opened === null,
+    missing: wanted === null || opened !== null ? null : isUnreadable ? "unreadable" : "elsewhere",
   };
 }
 
@@ -77,7 +78,10 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
   if (who === null) {
     return (
       <main className="plain-page">
-        <h1>{texts.title[language]}</h1>
+        <header className="view-top">
+          <h1>{texts.title[language]}</h1>
+          <LanguageSwitch language={language} />
+        </header>
         <p className="error" role="alert">
           {uiText.errors.try_later[language]}
         </p>
@@ -106,8 +110,14 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
     comment_notice: texts.comment_notice,
     earlier_version: texts.earlier_version,
     mind_proof: texts.mind_proof,
+    translated: texts.translated,
+    topics: candidate.topics.map(({ id, question }) => ({ id, question })),
     note_title: texts.note_title,
     note_to_ask: texts.note_to_ask,
+    delete_lead: texts.delete_lead,
+    gap_mail: texts.gap_mail,
+    talk: texts.talk,
+    job_ad: candidate.jobAd === null ? null : { menu: candidate.jobAd.menu, invitation: candidate.jobAd.invitation },
     access_ended: texts.access_ended,
     quota: texts.quota,
     paused: texts.paused,

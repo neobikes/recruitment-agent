@@ -1,26 +1,18 @@
+import { z } from "zod";
 import { candidate } from "../../candidate/index.ts";
+import { answerSchema, requestFields } from "../../lib/api-schema.ts";
 import { type AgentErrorCode, ERRORS } from "../../lib/errors.ts";
-import { CONVERSATION_MAX_TURNS, DAY_LIMIT, MESSAGE_MAX_CHARS, MIND_MAX_CHARS, MINUTE_LIMIT } from "../../lib/limits.ts";
-import type {
-  AnswerLink,
-  AnswerPayload,
-  AnswerStatus,
-  ChatRequest,
-  Language,
-} from "../../lib/types.ts";
+import { DAY_LIMIT, MINUTE_LIMIT } from "../../lib/limits.ts";
 
-// GET /openapi.json: the OpenAPI 3.1 description of what a program sends and gets. Public: it holds no secret. The
-// properties of an answer are typed by its keys, so a field added to the answer and not here does not compile.
+// GET /openapi.json: the OpenAPI 3.1 description of what a program sends and gets. Public: it holds no secret.
 
 type Schema = Record<string, unknown>;
-type Properties<T> = Record<keyof T, Schema>;
-type Payload<Key extends keyof AnswerPayload> = NonNullable<AnswerPayload[Key]>;
 
 const { profile, texts } = candidate;
 
 /** An object that always has every one of its properties, but for those in `optional`. */
-function object<T>(properties: Properties<T>, rest: Schema = {}, optional: readonly (keyof T)[] = []): Schema {
-  const required = (Object.keys(properties) as (keyof T)[]).filter((key) => !optional.includes(key));
+function object(properties: Record<string, Schema>, rest: Schema = {}, optional: readonly string[] = []): Schema {
+  const required = Object.keys(properties).filter((key) => !optional.includes(key));
   return { type: "object", required, properties, ...rest };
 }
 
@@ -28,8 +20,10 @@ function text(description?: string): Schema {
   return description === undefined ? { type: "string" } : { type: "string", description };
 }
 
-function list(items: Schema, description: string): Schema {
-  return { type: "array", items, description };
+/** Without the mark of the dialect, which is the one OpenAPI 3.1 takes anyway. */
+function described(schema: z.ZodType): Schema {
+  const { $schema: _, ...rest } = z.toJSONSchema(schema, { io: "input" });
+  return rest;
 }
 
 const ref = (name: string): Schema => ({ $ref: `#/components/schemas/${name}` });
@@ -68,66 +62,6 @@ function errorResponses(codes: readonly AgentErrorCode[]): Record<string, unknow
   );
 }
 
-const answerPayload = object<AnswerPayload>(
-  {
-    status: {
-      type: "string",
-      enum: ["answered", "unknown", "declined"] satisfies AnswerStatus[],
-      description:
-        "answered: at least one part has an answer, or what was asked for is in links; unknown: the approved text answers no part; declined: only a fixed sentence that gives nothing asked for, such as a greeting, a refusal or a topic for a talk with the candidate.",
-    },
-    text: text("The whole answer as plain text. A link it speaks of stands in links."),
-    sources: list(
-      object<Payload<"sources">[number]>({
-        id: { type: "integer", description: "The number of the part of the approved text." },
-        title: text(),
-        quote: text("A verbatim quote of the approved text."),
-      }),
-      "What the answer rests on.",
-    ),
-    conversation_id: text("Send it with the next message to go on with this conversation."),
-    language: { type: "string", enum: ["pl", "en"] satisfies Language[] },
-    missing: list(text(), "The parts of the question that the approved text does not answer."),
-    estimate: object<Payload<"estimate">>(
-      { label: text("Says whose estimate it is. Show it with the text."), text: text() },
-      { type: ["object", "null"], description: "The assistant's own estimate, or null." },
-    ),
-    links: list(object<AnswerLink>({ label: text(), url: text() }), "Pages that belong to the answer."),
-    ai_generated: { type: "boolean", const: true, description: "The answer is written by an AI program." },
-    concise: { type: "boolean", description: "The concise of the message, as it was sent; absent without one." },
-    mind: {
-      type: "boolean",
-      description: "true: the message had a note in mind; false: it was empty. Absent when the message had no mind.",
-    },
-  },
-  {},
-  ["concise", "mind"],
-);
-
-const chatRequest: Schema = {
-  type: "object",
-  required: ["message"] satisfies (keyof ChatRequest)[],
-  properties: {
-    message: {
-      type: "string",
-      maxLength: MESSAGE_MAX_CHARS,
-      description: `A question about the candidate, up to ${MESSAGE_MAX_CHARS} characters.`,
-    },
-    conversation_id: text(
-      `The conversation_id of a previous answer, to go on with that conversation, up to ${CONVERSATION_MAX_TURNS} messages.`,
-    ),
-    concise: {
-      type: "boolean",
-      description: "A shorter answer. It changes the form alone: every fact still has its quote, checked in the same way.",
-    },
-    mind: {
-      type: "string",
-      maxLength: MIND_MAX_CHARS,
-      description: `A note for this answer to bear in mind, up to ${MIND_MAX_CHARS} characters. It may change the language, the focus and the depth, never a fact, and it is kept with the conversation.`,
-    },
-  } satisfies Properties<ChatRequest>,
-};
-
 const tokenAnswer: Schema = {
   oneOf: [
     object({
@@ -147,6 +81,7 @@ const tokenAnswer: Schema = {
 const description = {
   openapi: "3.1.0",
   info: { title: texts.openapi_title, version: "2.0.0", description: texts.openapi_description },
+  externalDocs: { description: "The same for a person, and the data notice.", url: `${profile.siteUrl}/docs?lang=en` },
   servers: [{ url: profile.siteUrl }],
   security: [{ bearer: [] }],
   paths: {
@@ -155,7 +90,7 @@ const description = {
         operationId: "askCandidate",
         summary: "Ask about the candidate",
         description: `One token may send ${MINUTE_LIMIT} messages a minute and ${DAY_LIMIT} a day.`,
-        requestBody: { required: true, content: json(chatRequest) },
+        requestBody: { required: true, content: json(described(z.object(requestFields))) },
         responses: {
           "200": { description: "The answer.", content: json(ref("AnswerPayload")) },
           ...errorResponses(ALL_CODES),
@@ -182,12 +117,13 @@ const description = {
   components: {
     securitySchemes: { bearer: { type: "http", scheme: "bearer", description: "The token of a program." } },
     schemas: {
-      AnswerPayload: answerPayload,
+      AnswerPayload: described(answerSchema),
       TokenAnswer: tokenAnswer,
       Error: object({
         code: { type: "string", enum: ALL_CODES.filter((code) => !LIMIT_CODES.includes(code)) },
         message: text(),
-      }),
+        field: text("The name of the field that is wrong, when one field is to blame for an invalid_request."),
+      }, {}, ["field"]),
       LimitError: object({
         code: { type: "string", enum: LIMIT_CODES },
         message: text(),

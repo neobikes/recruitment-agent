@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { spokenIn } from "../lib/language.ts";
 import { MESSAGE_MAX_CHARS, messageLength } from "../lib/limits.ts";
 import { piecesOf } from "../lib/pieces.ts";
+import { saidTurn } from "../lib/search.ts";
 import { isSameStyle } from "../lib/style.ts";
+import { suggestedQuestions } from "../lib/suggestions.ts";
 import { talkAddress, talkTitle } from "../lib/talk.ts";
 import type {
   ChatRequest,
@@ -23,8 +25,10 @@ import { Composer } from "./composer.tsx";
 import { useDictation } from "./dictation.tsx";
 import { useDraft } from "./draft.ts";
 import { errorAction, errorText, NO_ANSWER, readError, type RequestError } from "./error-text.ts";
+import { turnId, useFound } from "./found.ts";
 import { useLanguageLoad } from "./language-switch.tsx";
 import { useReading } from "./listen.tsx";
+import { MindStillOn } from "./manner.tsx";
 import { useManner } from "./manner-state.ts";
 import { NewTabLink } from "./new-tab-link.tsx";
 import { NoteDialog } from "./note.tsx";
@@ -34,7 +38,8 @@ import { Sidebar, type SidebarProps } from "./sidebar.tsx";
 import { useShown } from "./shown-state.ts";
 import { TipBubble, useTip } from "./tooltip.tsx";
 import { Versions } from "./versions.tsx";
-import { SnowSwitch, Winter } from "./winter.tsx";
+import { Waiting } from "./waiting.tsx";
+import { SnowSwitch, useSnowRoom, Winter } from "./winter.tsx";
 
 const STARTERS_AFTER_ANSWER = 2;
 /** A longer question stands in smaller letters. */
@@ -52,8 +57,11 @@ export interface ChatProps extends SidebarProps {
   stored: StoredConversation | null;
   /** The browser's own conversations, the one asked in last first. */
   talks: readonly Talk[];
-  /** The address names a conversation that this browser cannot open: it has ended, or was never this browser's. */
-  isGone: boolean;
+  /**
+   * Why the conversation the address names does not open: this browser does not have it, for it has ended or was never
+   * this browser's, or its record cannot be read. Null when it opens, or when the address names none.
+   */
+  missing: "elsewhere" | "unreadable" | null;
   isWinter: boolean;
 }
 
@@ -72,13 +80,14 @@ function useIsInBrowser(): boolean {
   return useSyncExternalStore(never, () => true, () => false);
 }
 
-export function Chat({ language, stored, talks: storedTalks, isGone: isStoredGone, isWinter, ...sidebar }: ChatProps) {
+export function Chat({ language, stored, talks: storedTalks, missing: storedMissing, isWinter, ...sidebar }: ChatProps) {
   const { texts } = sidebar;
   const [turns, setTurns] = useState<ShownTurn[]>(stored?.turns ?? []);
   const [conversationId, setConversationId] = useState<string | null>(stored?.id ?? null);
   const [talks, setTalks] = useState(storedTalks);
-  const [isGone, setIsGone] = useState(isStoredGone);
+  const [missing, setMissing] = useState(storedMissing);
   const field = useRef<HTMLTextAreaElement>(null);
+  const requestId = useId();
   const [input, setInput] = useDraft(field);
   const [mannerState, manner] = useManner(stored?.id ?? null);
   const [mindOpen, setMindOpen] = useState(false);
@@ -88,20 +97,21 @@ export function Chat({ language, stored, talks: storedTalks, isGone: isStoredGon
   const [rewrites, setRewrites] = useState(0);
   /** The request that leaves the last conversation: the next question waits for it, or it would drop the new one. */
   const leaving = useRef<Promise<unknown>>(Promise.resolve());
-  /** The conversation the address stands for; undefined when it is one that is gone. */
-  const addressed = useRef(isStoredGone ? undefined : conversationId);
+  /** The conversation the address stands for; undefined when it is one that does not open. */
+  const addressed = useRef(storedMissing === null ? conversationId : undefined);
   const { isLoading: isLoadingLanguage, choose: chooseLanguage } = useLanguageLoad(language);
   const isInBrowser = useIsInBrowser();
   const [areSourcesShown, toggleSources] = useShown("sources");
   const [isSnowShown, toggleSnow] = useShown("snow");
+  const [hasSnowRoom, snowSpace] = useSnowRoom();
   const tip = useTip();
   const noteDialog = useRef<HTMLDialogElement>(null);
   const conversation = useRef<HTMLElement>(null);
   const newest = useRef<HTMLLIElement>(null);
-  const restyling = useRef<HTMLParagraphElement>(null);
   const rewritten = useRef<HTMLElement>(null);
   const ratings = useRatings(stored?.ratings ?? {});
   const reading = useReading();
+  const found = useFound();
   const dictation = useDictation(field, setInput, reading.stop);
   const { usesMicrophone } = dictation;
   useEffect(() => reading.yieldMicrophone(usesMicrophone), [reading, usesMicrophone]);
@@ -118,24 +128,20 @@ export function Chat({ language, stored, talks: storedTalks, isGone: isStoredGon
 
   // Not while the page is loading in another language: Next.js begins that load again when the address changes.
   useEffect(() => {
-    if (isLoadingLanguage || isGone || addressed.current === conversationId) return;
+    if (isLoadingLanguage || missing !== null || addressed.current === conversationId) return;
     addressed.current = conversationId;
     window.history.replaceState(null, "", talkAddress(conversationId));
-  }, [conversationId, isGone, isLoadingLanguage]);
+  }, [conversationId, missing, isLoadingLanguage]);
 
-  // To the newest question, after a reload and with each one asked; an answer that comes moves nothing. After a reload
-  // only once hidden sources are out of the way, which would pull the question up behind them.
+  // To the hit the page was opened at, or else to the newest question, after a reload and with each one asked; an answer
+  // that comes moves nothing. After a reload only once hidden sources are out of the way, which would pull the question up
+  // behind them, and once Next.js follows the changes of the address: it would bring the place of a hit back.
   useEffect(() => {
-    if (isInBrowser) newest.current?.scrollIntoView({ block: "start" });
-  }, [isInBrowser]);
+    if (isInBrowser && !found.showOpened()) newest.current?.scrollIntoView({ block: "start" });
+  }, [isInBrowser, found]);
   useEffect(() => {
     if (waiting !== null) newest.current?.scrollIntoView({ block: "start" });
   }, [waiting]);
-  // A rewrite is asked for at the foot of the screen and stands beside the first answer or under it: the view moves only
-  // as far as it must.
-  useEffect(() => {
-    if (isRestyling) restyling.current?.scrollIntoView({ block: "nearest" });
-  }, [isRestyling]);
   useEffect(() => {
     const view = conversation.current;
     const version = rewritten.current;
@@ -170,8 +176,9 @@ export function Chat({ language, stored, talks: storedTalks, isGone: isStoredGon
       if (typed) setInput((current) => (current === "" ? question : current));
     };
     reading.stop();
+    found.clear();
     setError(null);
-    setIsGone(false);
+    setMissing(null);
     setBusy(asked);
     if (typed) {
       setInput("");
@@ -201,8 +208,12 @@ export function Chat({ language, stored, talks: storedTalks, isGone: isStoredGon
       // The turns of a conversation that is gone may stand above.
       const first = turns.find((turn) => turn.conversationId === conversation_id)?.question ?? question;
       // By this clock until the next load brings the server's.
-      const row: Talk = { id: conversation_id, title: talkTitle(first), at: new Date().toISOString() };
-      setTalks((current) => [row, ...current.filter(({ id }) => id !== conversation_id)]);
+      const row = { id: conversation_id, title: talkTitle(first), at: new Date().toISOString() };
+      const said = saidTurn(place, question, [answer]);
+      setTalks((current) => [
+        { ...row, turns: [...(current.find(({ id }) => id === conversation_id)?.turns ?? []), said] },
+        ...current.filter(({ id }) => id !== conversation_id),
+      ]);
       setConversationId(conversation_id);
       manner.belongsTo(conversation_id);
       manner.spend(note);
@@ -233,6 +244,14 @@ export function Chat({ language, stored, talks: storedTalks, isGone: isStoredGon
       }
       const restyled = (await response.json()) as RestyledPayload;
       setTurns((current) => current.map((turn) => (turn === last ? { ...turn, restyled } : turn)));
+      const said = saidTurn(last.place, last.question, [last.answer, restyled.answer]);
+      setTalks((current) =>
+        current.map((talk) =>
+          talk.id === conversationId
+            ? { ...talk, turns: talk.turns.map((turn) => (turn.place === last.place ? said : turn)) }
+            : talk,
+        ),
+      );
       setRewrites((count) => count + 1);
     } catch {
       fail(NO_ANSWER, asked);
@@ -259,19 +278,30 @@ export function Chat({ language, stored, talks: storedTalks, isGone: isStoredGon
     else void send(question, typed === question);
   }
 
+  function turnMindOff(focusField: boolean) {
+    if (focusField) field.current?.focus();
+    manner.turnOff();
+  }
+
   function startNew(focusField: boolean) {
     if (focusField) field.current?.focus();
     dictation.cancel(focusField);
     reading.stop();
+    found.clear();
     setTurns([]);
     setConversationId(null);
-    setIsGone(false);
+    setMissing(null);
     setError(null);
     manner.clear();
     setMindOpen(false);
     // One that fails brings the old conversation back with a reload and harms nothing else. `keepalive` lets it end
     // when the page is left at once.
     leaving.current = fetch("/api/chat", { method: "DELETE", keepalive: true }).catch(() => undefined);
+  }
+
+  function forget(id: string) {
+    setTalks((current) => current.filter((talk) => talk.id !== id));
+    if (id === conversationId) startNew(false);
   }
 
   /** The entry of the history that is left names its conversation: plain `/` opens whichever is asked in last. */
@@ -303,12 +333,13 @@ export function Chat({ language, stored, talks: storedTalks, isGone: isStoredGon
   const starters = texts.starters[language].filter(
     (_, index) => !UI_LANGUAGES.some((each) => questions.has(texts.starters[each][index])),
   );
-  const starterButtons = (ready: readonly string[]) =>
+  const starterButtons = (ready: readonly string[], spoken: Language) =>
     ready.length === 0 ? null : (
       <div className="starters">
         {ready.map((question) => (
           <PressButton
             key={question}
+            lang={spoken}
             disabled={busy !== null}
             onPress={(focusField) => askStarter(question, focusField)}
           >
@@ -317,6 +348,16 @@ export function Chat({ language, stored, talks: storedTalks, isGone: isStoredGon
         ))}
       </div>
     );
+
+  const lastAnswer = turns.at(-1)?.answer;
+  // An answer stored before the questions were chosen for it is followed by two of the first ones.
+  const suggestions =
+    lastAnswer === undefined || lastAnswer.next === null
+      ? { ready: starters.slice(0, STARTERS_AFTER_ANSWER), spoken: language }
+      : {
+          ready: suggestedQuestions(lastAnswer, texts.topics).filter((question) => !questions.has(question)),
+          spoken: lastAnswer.language,
+        };
 
   // The question that waits stands where its answer will, so the element, and with it the view, stays when it comes.
   const shown: (ShownTurn | { question: string; answer: null })[] =
@@ -358,6 +399,8 @@ export function Chat({ language, stored, talks: storedTalks, isGone: isStoredGon
 
   const isEmpty = shown.length === 0;
   const hasSnow = isEmpty && isWinter;
+  // Only once the page has started: the server does not know whether the tab has the snow switched off.
+  const isSnowing = isInBrowser && isSnowShown && hasSnowRoom;
   return (
     <div className="screen">
       <Sidebar
@@ -378,31 +421,52 @@ export function Chat({ language, stored, talks: storedTalks, isGone: isStoredGon
         talks={talks}
         currentId={conversationId}
         onLeave={leaveForAnother}
+        onShowHit={found.show}
+        onDeleted={forget}
         onNewConversation={() => startNew(false)}
+        tip={tip}
       />
 
       <div className="talk">
         <main ref={conversation} className="conversation">
           <ol>
             <li className={isEmpty ? "opening welcome" : "opening"}>
-              {hasSnow ? <SnowSwitch isSnowing={isSnowShown} onToggle={toggleSnow} language={language} /> : null}
-              {isGone ? (
-                <p className="error" role="status">
-                  {uiText.errors.conversation_not_found[language]}
-                </p>
+              {hasSnow ? (
+                <SnowSwitch isSnowing={isSnowing} hasRoom={hasSnowRoom} onToggle={toggleSnow} language={language} />
               ) : null}
+              {missing === null ? null : (
+                <p className="error" role="status">
+                  {(missing === "unreadable" ? uiText.talk_unreadable : uiText.talk_elsewhere)[language]}
+                </p>
+              )}
               <h2 className="hello">{texts.hello[language]}</h2>
               <p>{texts.greeting[language]}</p>
+              {texts.job_ad === null ? null : (
+                <p className="invitation">
+                  <NewTabLink href="/requirements" language={language}>
+                    {texts.job_ad.invitation[language]}
+                  </NewTabLink>
+                </p>
+              )}
               <p className="who-reads">
-                {texts.who_reads[language]}{" "}
+                {texts.who_reads[language]} <span id={requestId}>{uiText.no_client_data[language]}</span>{" "}
                 <NewTabLink href="/docs#dane" language={language}>
                   {uiText.data_short[language]}
                 </NewTabLink>
               </p>
-              {isEmpty ? starterButtons(starters) : null}
+              {isEmpty && mannerState.isCarried && mannerState.note !== null ? (
+                <MindStillOn note={mannerState.note} onTurnOff={turnMindOff} language={language} />
+              ) : null}
+              {isEmpty ? starterButtons(starters, language) : null}
             </li>
             {shown.map((turn, index) => (
-              <li key={index} className="turn" ref={index === shown.length - 1 ? newest : null}>
+              <li
+                key={index}
+                // The turns of a conversation that is gone may stand above, at the same places.
+                id={turn.answer !== null && turn.conversationId === conversationId ? turnId(turn.place) : undefined}
+                className="turn"
+                ref={index === shown.length - 1 ? newest : null}
+              >
                 <h2
                   className={turn.question.length > LONG_QUESTION_CHARS ? "question long" : "question"}
                   lang={spokenIn(turn.question)}
@@ -410,12 +474,11 @@ export function Chat({ language, stored, talks: storedTalks, isGone: isStoredGon
                   {turn.question}
                 </h2>
                 {turn.answer === null ? (
-                  <p className="waiting" role="status">
-                    {texts.waiting_chat[language]}
-                  </p>
+                  <Waiting work="answer" line={texts.waiting_chat[language]} language={language} />
                 ) : (
                   <Versions
                     turn={turn}
+                    email={sidebar.email}
                     texts={texts}
                     reading={reading}
                     ratings={ratings}
@@ -427,18 +490,15 @@ export function Chat({ language, stored, talks: storedTalks, isGone: isStoredGon
                 {turn.answer === null || index < shown.length - 1 ? null : (
                   <div className="after">
                     {isRestyling ? (
-                      <p ref={restyling} className="waiting" role="status">
-                        {uiText.restyling[language]}
-                      </p>
+                      <Waiting work="rewrite" line={uiText.restyling[language]} language={language} />
                     ) : null}
-                    {starterButtons(starters.slice(0, STARTERS_AFTER_ANSWER))}
+                    {starterButtons(suggestions.ready, suggestions.spoken)}
                   </div>
                 )}
               </li>
             ))}
           </ol>
-          {/* Only once the page has started: the server does not know whether the tab has it switched off. */}
-          {hasSnow && isInBrowser && isSnowShown ? <Winter /> : null}
+          {hasSnow ? <Winter isSnowing={isSnowing} space={snowSpace} /> : null}
         </main>
 
         <Composer
@@ -447,6 +507,7 @@ export function Chat({ language, stored, talks: storedTalks, isGone: isStoredGon
           language={language}
           busy={busy !== null}
           field={field}
+          describedBy={requestId}
           input={input}
           onInput={setInput}
           dictation={dictation}

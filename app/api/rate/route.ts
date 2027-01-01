@@ -2,6 +2,7 @@
 import { after } from "next/server.js";
 import { z } from "zod";
 import { authenticateApi } from "../../../lib/auth.ts";
+import { readBody } from "../../../lib/body.ts";
 import { errorResponse } from "../../../lib/errors.ts";
 import { runRate } from "../../../lib/rate-turn.ts";
 import type { RateRequest } from "../../../lib/types.ts";
@@ -21,8 +22,8 @@ export async function POST(request: Request): Promise<Response> {
   const auth = await authenticateApi(request, { from: "cookie" });
   if (!auth.ok) return errorResponse(auth.code);
 
-  const body = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!body.success) return errorResponse("invalid_request");
+  const body = await readBody(request, bodySchema);
+  if (!body.ok) return body.response;
 
   const { conversation_id: conversationId, turn, concise, friendly, thumb, comment = null } = body.data;
   const style = { concise, friendly };

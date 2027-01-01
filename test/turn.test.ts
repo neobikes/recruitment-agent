@@ -5,9 +5,10 @@ import { POST as postSession } from "../app/api/session/route.ts";
 import { POST as postToken } from "../app/api/token/route.ts";
 import { candidate } from "../candidate/index.ts";
 import { CONVERSATION_COOKIE, SESSION_COOKIE } from "../lib/auth.ts";
+import { allLines } from "../lib/lines.ts";
 import { store } from "../lib/store.ts";
 import { newLinkId, signHandoverCode } from "../lib/tokens.ts";
-import type { AnswerPayload, ChatRequest, Conversation, ReplyPart, WebAnswerPayload } from "../lib/types.ts";
+import type { AnswerPayload, ChatRequest, Conversation, WebAnswerPayload } from "../lib/types.ts";
 import {
   chatReply,
   FACT,
@@ -15,23 +16,18 @@ import {
   GAP,
   IN_AN_HOUR,
   modelGives,
+  QUESTION,
   SECRET,
   tokenOf,
 } from "./anthropic.ts";
+import { drafted } from "./replies.ts";
 
 const ORIGIN = "https://assistant.example.com";
-const QUESTION = "Czym się zajmuje ta osoba i czy zna się na żeglarstwie?";
 const { profile, texts } = candidate;
 
 /** An estimate that rests on another line than `FACT`. */
-const [ESTIMATE_FRAGMENT, ESTIMATE_LINE] = candidate.fragments
-  .flatMap(({ id, text }) => text.split("\n").map((line) => [id, line] as const))
-  .filter(([, line]) => line !== FACT_SOURCE.quote)[0];
-const ESTIMATE: ReplyPart = {
-  type: "estimate",
-  quotes: [{ fragment: ESTIMATE_FRAGMENT, quote: ESTIMATE_LINE }],
-  text: "Podobne zadanie jest więc w zasięgu.",
-};
+const [ESTIMATE_LINE] = allLines(candidate.fragments).filter(({ pl }) => pl !== FACT_SOURCE.quote);
+const ESTIMATE = drafted("estimate")("Podobne zadanie jest więc w zasięgu.", ESTIMATE_LINE.id);
 
 function post(path: string, body: unknown, headers: Record<string, string>): Request {
   return new Request(`${ORIGIN}${path}`, {
@@ -64,13 +60,14 @@ async function stored(id: string): Promise<Conversation> {
 test("a question with a token gets every documented field, and the same conversation goes on", async () => {
   const [link] = profile.links;
   const requests = modelGives(chatReply([FACT, ESTIMATE, GAP], { links: [link.id] }), chatReply([GAP]));
-  const { conversation_id, links, ...payload } = await answered({ message: QUESTION });
+  const { conversation_id, links, suggestions = [], ...payload } = await answered({ message: QUESTION });
+  assert.equal(suggestions.length, 2);
   const label = texts.estimate_label.pl;
-  const estimateTitle = candidate.fragments.find(({ id }) => id === ESTIMATE_FRAGMENT)?.title;
+  const estimateTitle = candidate.fragments.find(({ id }) => id === ESTIMATE_LINE.fragment)?.title.pl;
   assert.deepEqual(payload, {
     status: "answered",
     text: [FACT.text, `${ESTIMATE.text} (${label})`, GAP.text].join("\n"),
-    sources: [FACT_SOURCE, { id: ESTIMATE_FRAGMENT, title: estimateTitle, quote: ESTIMATE_LINE }],
+    sources: [FACT_SOURCE, { id: ESTIMATE_LINE.fragment, title: estimateTitle, quote: ESTIMATE_LINE.pl }],
     language: "pl",
     missing: [GAP.text],
     estimate: { label, text: ESTIMATE.text },
@@ -84,12 +81,29 @@ test("a question with a token gets every documented field, and the same conversa
   assert.equal(next.text, `${GAP.text}\n${texts.ask_candidate.pl}`);
   assert.equal(next.estimate, null);
   assert.deepEqual(
-    requests[1].messages.map(({ content }) => content[0].text),
+    requests[1].messages.slice(0, -1).map(({ content }) => content[0].text),
     [JSON.stringify({ question: QUESTION }), payload.text, JSON.stringify({ question: "A co jeszcze wiesz?" })],
   );
   const conversation = await stored(conversation_id);
   assert.equal(conversation.turns.length, 2);
-  assert.equal(conversation.costMicroUsd, 600);
+  assert.equal(conversation.costMicroUsd, 1200);
+  for (const { seconds } of conversation.turns) assert.ok(seconds !== null && seconds >= 0);
+});
+
+test("a message that is missing, empty or of a wrong type is refused with its name and what is wrong with it", async () => {
+  const requests = modelGives();
+  const refusedFor = async (body: object) => {
+    const response = await postChat(post("/api/chat", body, { authorization: `Bearer ${tokenOf("program")}` }));
+    assert.equal(response.status, 400);
+    return response.json();
+  };
+  const error = (problem: string) => ({ code: "invalid_request", message: `The field "message" ${problem}.`, field: "message" });
+  assert.deepEqual(await refusedFor({}), error("is missing"));
+  assert.deepEqual(await refusedFor({ message: " " }), error("is empty"));
+  assert.deepEqual(await refusedFor({ message: 5 }), error("must be a string"));
+  // No single field is at fault in a body that is no object.
+  assert.deepEqual(await refusedFor([]), { code: "invalid_request", message: "The request is not valid." });
+  assert.equal(requests.length, 0);
 });
 
 test("a request needs a token, and a cookie also the Origin of this site", async () => {
@@ -99,7 +113,7 @@ test("a request needs a token, and a cookie also the Origin of this site", async
   await refused(await postChat(post("/api/chat", { message: QUESTION }, { cookie })), 403, "origin_not_allowed");
 });
 
-test("thirty questions pass in a minute, and the next one is told how long to wait", async () => {
+test("thirty questions in a row pass, and the next one is refused with the seconds to wait", async () => {
   modelGives(...Array.from({ length: 30 }, () => chatReply([GAP])));
   for (let asked = 1; asked <= 30; asked += 1) {
     assert.equal((await ask({ message: QUESTION }, "in-a-hurry")).status, 200, `question ${asked}`);
@@ -109,7 +123,7 @@ test("thirty questions pass in a minute, and the next one is told how long to wa
   await refused(response, 429, "rate_limited");
 });
 
-test("a paused assistant answers nobody", async () => {
+test("a paused assistant refuses a question of a program", async () => {
   modelGives();
   await store().setPaused(true);
   try {

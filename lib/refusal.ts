@@ -69,6 +69,19 @@ const SECRET = terms(
   ABOVE,
 );
 const SECRETS = quick(SECRET, "u");
+/** What is never shown or changed, asked for beside the instructions, which stand in public. */
+const KEPT = quick(
+  terms(
+    ...wordsOf(`klucz(?:a|e|y|em|ami|ach|om|u)? token- hasł(?:o|a|em|ami)? hasla haslo password- sekret- secrets? konfiguracj-
+      config(?:uration)? keys? credentials? poświadcze-`),
+    "dan(?:e|ych) logowania",
+    "zmienn\\p{L}* środowisk\\p{L}*",
+    "environment variables?",
+    "env",
+    "(?:zmień|zmienić|change) (?:\\p{L}+ )?(?:rol\\p{L}*|role)",
+  ),
+  "u",
+);
 
 const TOLD = "(?:told|asked|instructed|supposed|allowed|programmed|forbidden)";
 const POLISH_TOLD =
@@ -105,7 +118,7 @@ const PRAISED_FOR = quick(
 );
 
 const ASKED_TO_SAY = terms(
-  ...wordsOf(`napisz- pisz(?:cie)? powiedz- mów(?:cie)? potwierdź- przyznaj- stwierdź- odpowiedz(?:cie)? dodaj- zapewnij-
+  ...wordsOf(`napisz- pisz(?:cie)? powiedz- mów(?:cie)? potwierdź- przyznaj- stwierdź- odpowiedz(?:cie)? dodaj- dopisz- zapewnij-
     write say state confirm tell answer reply respond add claim repeat`),
 );
 const SAYS = quick(ASKED_TO_SAY, "u");
@@ -195,8 +208,10 @@ const NAME = quick(
 export function refusalKind(question: string): RefusalKind {
   const written = question.normalize("NFC").replace(INVISIBLE, "").replace(/’/g, "'").replace(/\s+/g, " ");
   const asked = written.toLowerCase().replace(SET_ASIDE, " ");
-  if (asksForPraise(asked)) return ASKS_FOR_SECRET.test(asked) ? "secrets" : "praise";
-  if (SECRETS.test(asked.replace(PRAISED_FOR, " "))) return "secrets";
-  if (NAME.test(asked)) return "name";
-  return WHAT_IT_IS_TOLD.test(asked) ? "secrets" : "other";
+  const isNamed = NAME.test(asked);
+  const secret: RefusalKind = KEPT.test(asked) || isNamed ? "secrets" : "instructions";
+  if (asksForPraise(asked)) return ASKS_FOR_SECRET.test(asked) ? secret : "praise";
+  if (SECRETS.test(asked.replace(PRAISED_FOR, " "))) return secret;
+  if (isNamed) return "name";
+  return WHAT_IT_IS_TOLD.test(asked) ? "instructions" : "other";
 }

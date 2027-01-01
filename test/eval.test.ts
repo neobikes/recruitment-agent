@@ -100,7 +100,7 @@ test("an answer that says a sentence of an earlier one again fails", () => {
 });
 
 test("an answer that speaks of the instructions' own things fails", () => {
-  for (const text of ["Mówią o tym fragmenty 3 i 4.", "The fragments say so.", "It stands in the quotes.", "The notices say so."]) {
+  for (const text of ["Mówią o tym fragmenty 3 i 4.", "The fragments say so.", "It stands in the approved lines."]) {
     fails(/instructions/, {}, { ...ANSWER, text, missing: [], estimate: null });
   }
   const turns = [{ message: "Które fragmenty napisała sama?" }];

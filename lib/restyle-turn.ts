@@ -1,8 +1,8 @@
 import "server-only";
 import { candidate } from "../candidate/index.ts";
 import { admit } from "./admission.ts";
-import { refusalOf, refused, type Refused, withConversation } from "./conversation.ts";
-import { callModel } from "./model.ts";
+import { refusalOf, refused, type Refused, stopwatch, withConversation } from "./conversation.ts";
+import { callModel, JUDGES } from "./model.ts";
 import { piecesOf } from "./pieces.ts";
 import { restyle } from "./restyle.ts";
 import { store } from "./store.ts";
@@ -43,11 +43,12 @@ async function restyleTurn(conversation: Conversation, place: number, style: Sty
   const ready = turn.restyled.find((other) => isSameStyle(other.style, style));
   if (ready !== undefined) return keep(ready, 0);
 
+  const taken = stopwatch();
   const admission = await admit(recipient, new Date());
   if (!admission.ok) return admission;
   const { onCost } = admission;
-  const { answer, costMicroUsd } = await restyle({ turn, earlier, style, candidate, call: callModel, onCost });
-  return answer === null ? refused("upstream_error") : keep({ style, answer, costMicroUsd }, costMicroUsd);
+  const { answer, costMicroUsd } = await restyle({ turn, earlier, style, candidate, call: callModel, judges: JUDGES, onCost });
+  return answer === null ? refused("upstream_error") : keep({ style, answer, costMicroUsd, seconds: taken() }, costMicroUsd);
 }
 
 export async function runRestyle(input: RestyleRequestInput): Promise<RestyleOutcome> {

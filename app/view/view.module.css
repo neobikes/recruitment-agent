@@ -36,6 +36,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
 .list,
 .turns {
   width: 100%;

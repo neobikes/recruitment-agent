@@ -2,7 +2,7 @@ import "server-only";
 import { countRatings, placeKey, placesOf, type RatingCounts } from "./ratings.ts";
 import { store } from "./store.ts";
 import { styleKey } from "./style.ts";
-import type { Answer, Channel, Conversation, Rating, Ratings, Style, Turn } from "./types.ts";
+import type { Answer, Channel, Conversation, Rating, Ratings, Restyled, Style, Turn } from "./types.ts";
 
 // What a recipient reads of its own conversations: the one module `/view` takes them from. It starts from the list of
 // that recipient alone, so a conversation of another is never loaded, and it copies field by field: why a reply was
@@ -12,6 +12,8 @@ export interface ViewedVersion {
   style: Style;
   answer: Answer;
   costMicroUsd: number;
+  /** How long it took; null for an answer stored before that was kept. */
+  seconds: number | null;
   rating: Rating | undefined;
 }
 
@@ -36,6 +38,8 @@ export interface ViewedConversation {
 
 export interface ViewedList {
   conversations: ViewedConversation[];
+  /** How many could not be read and are not among them. */
+  unreadable: number;
   /** Whether older ones are kept and not listed. */
   cut: boolean;
   questions: number;
@@ -79,6 +83,7 @@ export async function viewList(recipient: string): Promise<ViewedList> {
   const conversations = list.conversations.map((conversation) => viewed(conversation, ratings));
   return {
     conversations,
+    unreadable: list.unreadable.length,
     cut: list.cut,
     questions: sum(conversations.map(({ questions }) => questions)),
     costMicroUsd: sum(conversations.map(({ costMicroUsd }) => costMicroUsd)),
@@ -86,17 +91,18 @@ export async function viewList(recipient: string): Promise<ViewedList> {
   };
 }
 
-/** Null when the recipient's list does not hold it, whether it is gone, somebody else's or made up. */
+/** Null when the recipient's list does not hold it, whether it is gone, somebody else's or made up, or cannot be read. */
 export async function viewConversation(recipient: string, id: string): Promise<OpenedConversation | null> {
   const { conversations } = await store().listConversationsOf(recipient);
   const at = conversations.findIndex((conversation) => conversation.id === id);
   if (at === -1) return null;
   const conversation = conversations[at];
   const ratings = await store().loadRatings(placesOf(conversation));
-  const version = (turn: number, { style, answer, costMicroUsd }: Pick<Turn, "style" | "answer" | "costMicroUsd">) => ({
+  const version = (turn: number, { style, answer, costMicroUsd, seconds }: Restyled): ViewedVersion => ({
     style,
     answer,
     costMicroUsd: rounded(costMicroUsd),
+    seconds,
     rating: ratings[placeKey({ conversationId: id, turn, style: styleKey(style) })],
   });
   return {
@@ -110,4 +116,9 @@ export async function viewConversation(recipient: string, id: string): Promise<O
     newer: conversations[at - 1]?.id ?? null,
     older: conversations[at + 1]?.id ?? null,
   };
+}
+
+/** Whether the recipient's list holds it with a record that cannot be read: what a null of `viewConversation` leaves open. */
+export async function isUnreadable(recipient: string, id: string): Promise<boolean> {
+  return (await store().listConversationsOf(recipient)).unreadable.includes(id);
 }

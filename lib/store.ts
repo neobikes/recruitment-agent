@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requiredEnv } from "./env.ts";
 import { KEYS } from "./keys.ts";
 import { CONVERSATION_TTL_S, MINUTE_LIMIT } from "./limits.ts";
-import { placeKey } from "./ratings.ts";
+import { placeKey, placesOf } from "./ratings.ts";
 import { PLAIN } from "./style.ts";
 import type {
   Answer,
@@ -37,9 +37,14 @@ export type GateResult =
   | { state: "paused" }
   | { state: "limited"; retryAfterS: number };
 
-export interface ConversationList {
-  /** The newest conversations, at most `LIST_LIMIT`, newest first. */
+export interface LoadedConversations {
   conversations: Conversation[];
+  /** The ids of those still kept whose record cannot be read. */
+  unreadable: string[];
+}
+
+/** The newest conversations, at most `LIST_LIMIT` with the unreadable ones, newest first. */
+export interface ConversationList extends LoadedConversations {
   /** Whether an older conversation, still kept, lies beyond the list. */
   cut: boolean;
 }
@@ -68,14 +73,18 @@ export interface Store {
   createConversation(conversation: Conversation, nowMs: number): Promise<void>;
   loadConversation(id: string): Promise<Conversation | null>;
   /** Those of `ids` that are still kept, in the same order. */
-  loadConversations(ids: readonly string[]): Promise<Conversation[]>;
+  loadConversations(ids: readonly string[]): Promise<LoadedConversations>;
   /** Returns false when the record expired in the meantime. */
   saveConversation(conversation: Conversation): Promise<boolean>;
+  /** Deletes the record, the ratings of its answers and the marks of the mails about its turns. */
+  deleteConversation(conversation: Conversation): Promise<void>;
+  /** Throws, as `listConversationsOf` does, when it holds records and none of them can be read. */
   listConversations(): Promise<ConversationList>;
   listConversationsOf(recipient: string): Promise<ConversationList>;
   /** Replaces the rating of the same place; it ends at `endS`. */
   saveRating(place: RatedPlace, rating: Rating, endS: number): Promise<void>;
   deleteRating(place: RatedPlace): Promise<void>;
+  /** Without those whose record cannot be read. */
   loadRatings(places: readonly RatedPlace[]): Promise<Ratings>;
   /** Marks that a mail about this turn goes out; returns false when one already has. The mark ends at `endS`. */
   markNotified(conversationId: string, turn: number, endS: number): Promise<boolean>;
@@ -100,12 +109,26 @@ const indicesSchema = z.array(z.array(z.number().int().nonnegative()));
 const answerSchema = z.object({
   status: z.enum(["answered", "unknown", "declined"]),
   language: z.enum(["pl", "en"]),
+  opening: z.array(z.string()).default([]),
   points: z.array(z.string()),
   estimates: z.array(z.string()),
   missing: z.array(z.string()),
+  open: z.array(z.string()).optional(),
   notices: z.array(z.string()),
+  question_back: z.string().nullable().default(null),
+  order: z
+    .array(z.object({ kind: z.enum(["points", "estimates", "missing"]), index: z.number().int().nonnegative() }))
+    .nullable()
+    .default(null),
+  next: z.array(z.string()).nullable().default(null),
   sources: z.array(
-    z.object({ id: z.number().int(), title: z.string(), kind: z.enum(["fact", "limitation"]), quote: z.string() }),
+    z.object({
+      id: z.number().int(),
+      title: z.string(),
+      kind: z.enum(["fact", "limitation"]),
+      quote: z.string(),
+      original: z.string().optional(),
+    }),
   ),
   grounds: z.object({ points: indicesSchema, estimates: indicesSchema }).nullable().default(null),
   links: z.array(z.object({ label: z.string(), url: z.string() })),
@@ -113,10 +136,13 @@ const answerSchema = z.object({
   text: z.string(),
 }) satisfies z.ZodType<Answer>;
 
+const secondsSchema = z.number().nonnegative().nullable().default(null);
+
 const restyledSchema = z.object({
   style: styleSchema,
   answer: answerSchema,
   costMicroUsd: z.number().int().nonnegative(),
+  seconds: secondsSchema,
 }) satisfies z.ZodType<Restyled>;
 
 const turnSchema = z.looseObject({
@@ -128,6 +154,7 @@ const turnSchema = z.looseObject({
   answer: answerSchema,
   restyled: z.array(restyledSchema).default([]),
   costMicroUsd: z.number().int().nonnegative(),
+  seconds: secondsSchema,
   refusals: z.array(z.string()),
 }) satisfies z.ZodType<Turn>;
 
@@ -153,6 +180,17 @@ function parsed<T>(schema: z.ZodType<T>, raw: string): T {
     return schema.parse(JSON.parse(raw));
   } catch {
     throw new StoreUnavailable();
+  }
+}
+
+/** What `read` gives of one record among many; null when it cannot be read, which the log then says of `name` alone. */
+function readOrLog<T>(what: string, name: string, read: () => T): T | null {
+  try {
+    return read();
+  } catch (error) {
+    if (!(error instanceof StoreUnavailable)) throw error;
+    console.error(`a stored ${what} cannot be read:`, name);
+    return null;
   }
 }
 
@@ -187,28 +225,51 @@ function recordOf(conversation: Conversation): string {
   return JSON.stringify({ process: null, ...conversation });
 }
 
-/** The conversations from their records, without those that are gone. */
-function toConversations(records: (string | null)[]): Conversation[] {
-  return records.flatMap((raw) => (raw === null ? [] : [parseConversation(raw)]));
+/** Every key that holds something of this conversation alone, but its lock. */
+function keysOf(conversation: Conversation): string[] {
+  const { id, turns } = conversation;
+  return [
+    KEYS.conversation(id),
+    ...placesOf(conversation).map((place) => KEYS.rating(placeKey(place))),
+    ...turns.map((_, turn) => KEYS.notified(id, turn)),
+  ];
+}
+
+/** The conversations from the records of `ids`, in the same order, without those that are gone. */
+function toConversations(ids: readonly string[], records: (string | null)[]): LoadedConversations {
+  const loaded: LoadedConversations = { conversations: [], unreadable: [] };
+  for (const [at, raw] of records.entries()) {
+    if (raw === null) continue;
+    const conversation = readOrLog("conversation", ids[at], () => parseConversation(raw));
+    if (conversation === null) loaded.unreadable.push(ids[at]);
+    else loaded.conversations.push(conversation);
+  }
+  return loaded;
 }
 
 /** The ratings from the records of `places`, in the same order. */
 function toRatings(places: readonly RatedPlace[], records: (string | null)[]): Ratings {
   return Object.fromEntries(
-    records.flatMap((raw, at) => (raw === null ? [] : [[placeKey(places[at]), parsed(ratingSchema, raw)]])),
+    records.flatMap((raw, at) => {
+      if (raw === null) return [];
+      const key = placeKey(places[at]);
+      const rating = readOrLog("rating", key, () => parsed(ratingSchema, raw));
+      return rating === null ? [] : [[key, rating]];
+    }),
   );
 }
 
 /**
- * The list from the records of the newest ids, one past the limit. That one tells whether an older conversation is
+ * The list from the newest ids, one past the limit, and their records. That one tells whether an older conversation is
  * still kept: ids of expired records stay in the index until the next new conversation prunes it, so the count of ids
- * says nothing, but a record's life starts with its score.
+ * says nothing, but a record's life starts with its score. The id of a deleted conversation stays there too, for the
+ * database's user may not take a single one out: past the limit the list may then show fewer, and `cut` may miss an
+ * older one.
  */
-function toList(records: (string | null)[]): ConversationList {
-  return {
-    conversations: toConversations(records.slice(0, LIST_LIMIT)),
-    cut: records.length > LIST_LIMIT && records[LIST_LIMIT] !== null,
-  };
+function toList(ids: readonly string[], records: (string | null)[]): ConversationList {
+  const loaded = toConversations(ids, records.slice(0, LIST_LIMIT));
+  if (loaded.conversations.length === 0 && loaded.unreadable.length > 0) throw new StoreUnavailable();
+  return { ...loaded, cut: records.length > LIST_LIMIT && records[LIST_LIMIT] !== null };
 }
 
 function limited(oldestMs: number, nowMs: number): GateResult {
@@ -259,7 +320,7 @@ export function upstashStore(): Store {
 
   const listOf = async (index: string): Promise<ConversationList> => {
     const ids = await guarded((r) => r.zrange<string[]>(index, 0, LIST_LIMIT, { rev: true }));
-    return toList(await recordsOf(ids.map((id) => KEYS.conversation(id))));
+    return toList(ids, await recordsOf(ids.map((id) => KEYS.conversation(id))));
   };
 
   return {
@@ -335,13 +396,17 @@ export function upstashStore(): Store {
       return raw === null ? null : parseConversation(raw);
     },
 
-    loadConversations: async (ids) => toConversations(await recordsOf(ids.map((id) => KEYS.conversation(id)))),
+    loadConversations: async (ids) => toConversations(ids, await recordsOf(ids.map((id) => KEYS.conversation(id)))),
 
     saveConversation: (conversation) =>
       guarded(async (r) => {
         const key = KEYS.conversation(conversation.id);
         return (await r.set(key, recordOf(conversation), { xx: true, keepTtl: true })) !== null;
       }),
+
+    deleteConversation: async (conversation) => {
+      await guarded((r) => r.del(...keysOf(conversation)));
+    },
 
     listConversations: () => listOf(KEYS.conversations),
 
@@ -431,13 +496,16 @@ export function memoryStore(): Store {
 
   const inSeconds = (seconds: number) => Date.now() + seconds * 1000;
 
+  const conversationRecords = (ids: readonly string[]) => ids.map((id) => read(KEYS.conversation(id))?.value ?? null);
+
   /** Of one recipient, or of all when it is null. */
   function listOf(wanted: string | null): ConversationList {
     const newest = [...state.conversations]
       .filter(([, { recipient }]) => wanted === null || recipient === wanted)
       .sort(([, a], [, b]) => b.at - a.at)
-      .slice(0, LIST_LIMIT + 1);
-    return toList(newest.map(([id]) => read(KEYS.conversation(id))?.value ?? null));
+      .slice(0, LIST_LIMIT + 1)
+      .map(([id]) => id);
+    return toList(newest, conversationRecords(newest));
   }
 
   return {
@@ -486,13 +554,17 @@ export function memoryStore(): Store {
       return entry === null ? null : parseConversation(entry.value);
     },
 
-    loadConversations: async (ids) => toConversations(ids.map((id) => read(KEYS.conversation(id))?.value ?? null)),
+    loadConversations: async (ids) => toConversations(ids, conversationRecords(ids)),
 
     saveConversation: async (conversation) => {
       const entry = read(KEYS.conversation(conversation.id));
       if (entry === null) return false;
       entry.value = recordOf(conversation);
       return true;
+    },
+
+    deleteConversation: async (conversation) => {
+      for (const key of keysOf(conversation)) state.values.delete(key);
     },
 
     listConversations: async () => listOf(null),

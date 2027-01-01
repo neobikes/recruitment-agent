@@ -25,7 +25,7 @@ const card: AgentCard = {
   ],
   provider: undefined,
   version: "2.0.0",
-  documentationUrl: `${profile.siteUrl}/docs`,
+  documentationUrl: `${profile.siteUrl}/docs?lang=en`,
   capabilities: { streaming: false, pushNotifications: false, extendedAgentCard: false, extensions: [] },
   securitySchemes: {
     bearer: {

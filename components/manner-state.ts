@@ -1,34 +1,28 @@
 import { useState, useSyncExternalStore } from "react";
-import { askedStyle, PLAIN } from "../lib/style.ts";
-import type { MindNote, Style } from "../lib/types.ts";
+import { carried, type MannerState, NOTHING_SET } from "../lib/kept-manner.ts";
+import { askedStyle } from "../lib/style.ts";
+import type { MindNote } from "../lib/types.ts";
 
 // How the visitor wants the answers of one conversation: the switch and the note of `mind`. The browser's tab keeps
-// it, with the conversation's id, so a reload brings back what stood there and another conversation begins without it.
+// it, with the conversation's id, so a reload brings back what stood there and another conversation begins with what
+// `carried` leaves of it.
 
 const STORAGE_KEY = "agent2_manner";
-
-export interface MannerState {
-  style: Style;
-  /** The note in force. */
-  note: MindNote | null;
-  /** What stands in the panel, in force or not. */
-  draft: MindNote;
-}
 
 interface StoredManner extends MannerState {
   /** Null before the conversation's first answer. */
   conversationId: string | null;
 }
 
-const NOTHING_SET: MannerState = { style: PLAIN, note: null, draft: { text: "", repeat: "always" } };
+/** A tab open since before this version may hold a style that is no longer offered, and no `isCarried`. */
+type KeptManner = Omit<StoredManner, "isCarried"> & Partial<Pick<StoredManner, "isCarried">>;
 
 function stored(conversationId: string | null): MannerState {
   const record = sessionStorage.getItem(STORAGE_KEY);
   if (record === null) return NOTHING_SET;
-  const { conversationId: owner, ...state } = JSON.parse(record) as StoredManner;
-  if (owner !== conversationId) return NOTHING_SET;
-  // A tab open since before this version may hold a style that is no longer offered.
-  return { ...state, style: askedStyle(state.style.concise) };
+  const { conversationId: owner, style, note, draft, isCarried = false } = JSON.parse(record) as KeptManner;
+  const state: MannerState = { style: askedStyle(style.concise), note, draft, isCarried };
+  return owner === conversationId ? state : carried(state);
 }
 
 function createManner(ofConversation: string | null) {
@@ -57,9 +51,9 @@ function createManner(ofConversation: string | null) {
     /** Puts the panel's draft in force. */
     turnOn() {
       const { text, repeat } = read().draft;
-      change({ note: { text: text.trim(), repeat } });
+      change({ note: { text: text.trim(), repeat }, isCarried: false });
     },
-    turnOff: () => change({ note: null }),
+    turnOff: () => change({ note: null, isCarried: false }),
     /** The conversation got its id with its first answer, or lost it: null. */
     belongsTo(id: string | null) {
       conversationId = id;
@@ -72,7 +66,7 @@ function createManner(ofConversation: string | null) {
     /** For a new conversation. */
     clear() {
       conversationId = null;
-      change(NOTHING_SET);
+      change(carried(read()));
     },
   };
 }

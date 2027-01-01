@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { locateQuote, unbound } from "../lib/grounding.ts";
+import { unbound } from "../lib/grounding.ts";
 import type { Language } from "../lib/types.ts";
 import { candidate } from "./fixture.ts";
 
-const { fragments, profile } = candidate;
+const { profile } = candidate;
 
 /** The kinds of what `text` holds that none of the Polish `quotes` carries. */
 function kinds(text: string, language: Language, quotes: readonly string[], exempt = profile.nameForms): string[] {
@@ -36,19 +36,6 @@ test("a polite form is no name", () => {
 test("a company of two words is met as the phrase, not by one of its words", () => {
   assert.deepEqual(kinds("Ona chce pracować w Firmie Przykładowej.", "pl", [], profile.companyForms), []);
   assert.deepEqual(kinds("Ona chce pracować w Przykładowej.", "pl", [], profile.companyForms), ["unbound_name"]);
-});
-
-test("a quote is found in its own spelling with its line, also when the wrong fragment is named", () => {
-  const line = "Pierwsza wersja Magazynu roślin powstała w 6 tygodni.";
-  const found = { id: 2, quote: "wersja Magazynu roślin", line };
-  assert.deepEqual(locateQuote(fragments, { fragment: 2, quote: "wersja  Magazynu\nroślin" }), found);
-  assert.deepEqual(locateQuote(fragments, { fragment: 5, quote: "wersja Magazynu roślin" }), found);
-  assert.equal(locateQuote(fragments, { fragment: 2, quote: "wersja Magazynu kwiatów" }), null);
-});
-
-test("a quote that cuts a number is refused", () => {
-  assert.equal(locateQuote(fragments, { fragment: 2, quote: "Z Magazynu roślin od 05.20" }), null);
-  assert.equal(locateQuote(fragments, { fragment: 2, quote: "2024 korzystają na co dzień" }), null);
 });
 
 const MANY_SHOPS = "Z programu korzysta kilkanaście sklepów.";

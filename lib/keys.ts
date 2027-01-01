@@ -1,7 +1,7 @@
 /** What the models may cost in one calendar month. */
 export const SPEND_CAP_MICRO_USD = 45_000_000;
 /** What the models may cost for one recipient in one day in Warsaw. */
-export const LINK_DAY_CAP_MICRO_USD = 1_500_000;
+export const LINK_DAY_CAP_MICRO_USD = 3_000_000;
 
 /** Every key begins alike, so that a database user may be limited to these keys alone. */
 export const KEYS = {

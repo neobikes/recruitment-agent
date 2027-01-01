@@ -97,6 +97,13 @@ test("a paused assistant is a JSON-RPC error that holds its code", async () => {
   }
 });
 
+test("a message without words is an error that names its parts", async () => {
+  modelGives();
+  const { error } = await replyTo("SendMessage", asking({ parts: [{ text: " " }] }));
+  const message = 'The field "parts" is empty.';
+  assert.deepEqual(error, { code: -32000, message, data: { code: "invalid_request", message, field: "parts" } });
+});
+
 test("a message without a token is 401", async () => {
   const response = await call("SendMessage", asking(), {});
   assert.equal(response.status, 401);

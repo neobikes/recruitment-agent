@@ -4,7 +4,8 @@ import { after } from "next/server.js";
 import { z } from "zod";
 import { candidate } from "../../../candidate/index.ts";
 import { authenticateApi, isSameOrigin } from "../../../lib/auth.ts";
-import { type AgentErrorCode, ERRORS, errorResponse } from "../../../lib/errors.ts";
+import { answerSchema, requestFields } from "../../../lib/api-schema.ts";
+import { type AgentErrorCode, errorBody, type ErrorDetails, errorResponse } from "../../../lib/errors.ts";
 import { runTurn, toAnswerPayload, type TurnInput } from "../../../lib/turn.ts";
 
 // The assistant as an MCP server: one tool over Streamable HTTP, stateless, answering with the JSON of
@@ -21,25 +22,30 @@ import { runTurn, toAnswerPayload, type TurnInput } from "../../../lib/turn.ts";
 
 export const maxDuration = 120;
 
+/** The tool keeps the conversation and takes a question of the day, so it does not only read, and a second call is a second question. */
+const ANNOTATIONS = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+
 const MAX_BODY_BYTES = 65_536;
 
 const { profile, texts } = candidate;
+const { message, ...otherFields } = requestFields;
 
 function jsonContent(value: unknown) {
   return [{ type: "text" as const, text: JSON.stringify(value) }];
 }
 
-function errorResult(code: AgentErrorCode, retryAfterS?: number) {
-  const retry = retryAfterS === undefined ? {} : { retry_after: Math.max(1, Math.ceil(retryAfterS)) };
-  return { isError: true as const, content: jsonContent({ code, message: ERRORS[code].message, ...retry }) };
+function errorResult(code: AgentErrorCode, details: ErrorDetails = {}) {
+  return { isError: true as const, content: jsonContent(errorBody(code, details)) };
 }
 
-async function toolResult(recipient: string | undefined, input: Omit<TurnInput, "recipient" | "channel" | "later">) {
+async function toolResult(recipient: string | undefined, input: Omit<TurnInput, "recipient" | "channel" | "messageField" | "later">) {
   if (recipient === undefined) return errorResult("missing_credential");
   try {
-    const outcome = await runTurn({ recipient, channel: "mcp", later: after, ...input });
-    if (!outcome.ok) return errorResult(outcome.code, outcome.retryAfterS);
-    return { content: jsonContent(toAnswerPayload(outcome.payload, input.manner)) };
+    const outcome = await runTurn({ recipient, channel: "mcp", messageField: "question", later: after, ...input });
+    if (!outcome.ok) return errorResult(outcome.code, outcome);
+    const payload = toAnswerPayload(outcome.payload, input.manner);
+    // The text is for a client that reads no structured content.
+    return { content: jsonContent(payload), structuredContent: { ...payload } };
   } catch (error) {
     // The name alone: the rest of an error can carry the question or the whole prompt.
     console.error(`a tool failed: ${error instanceof Error ? error.name : typeof error}`);
@@ -53,12 +59,9 @@ const handler = createMcpHandler(
       "ask_candidate",
       {
         ...texts.mcp_tool,
-        inputSchema: z.object({
-          question: z.string(),
-          conversation_id: z.string().optional(),
-          concise: z.boolean().optional(),
-          mind: z.string().optional(),
-        }),
+        annotations: ANNOTATIONS,
+        inputSchema: z.object({ question: message, ...otherFields }),
+        outputSchema: answerSchema,
       },
       ({ question, conversation_id, ...manner }, ctx) =>
         toolResult(ctx.http?.authInfo?.clientId, {

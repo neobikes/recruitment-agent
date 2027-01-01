@@ -31,9 +31,12 @@ function rangeOf(answer: HTMLElement, { part, start, end }: Place): Range | null
   return null;
 }
 
-/** How far down the facts are read: to the end of the first line of the sentence, or all of them once it stands after them. */
+/** How far down the facts are read: to the end of the first line of the sentence, none before them and all of them after. */
 function depthIn(facts: HTMLElement, sentence: Range): string {
-  if (!facts.contains(sentence.startContainer)) return "100%";
+  if (!facts.contains(sentence.startContainer)) {
+    const isBefore = facts.compareDocumentPosition(sentence.startContainer) & Node.DOCUMENT_POSITION_PRECEDING;
+    return isBefore ? "0px" : "100%";
+  }
   const line = [...sentence.getClientRects()].find(({ width }) => width > 0);
   return line === undefined ? "0px" : `${line.bottom - facts.getBoundingClientRect().top}px`;
 }

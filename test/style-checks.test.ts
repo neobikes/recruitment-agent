@@ -2,32 +2,30 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { languageOf } from "../lib/language.ts";
 import { checkReply } from "../lib/reply.ts";
-import type { Candidate, Quote, Reply, ReplyPart } from "../lib/types.ts";
+import type { Candidate, Ground, ReplyPart } from "../lib/types.ts";
 import { candidate } from "./fixture.ts";
+import { estimate, fact, gap, ground, reply, withLine } from "./replies.ts";
 
-const HOME: Quote = { fragment: 1, quote: "Ada mieszka w Toruniu." };
-const NO_TEAM: Quote = { fragment: 4, quote: "Ada nie prowadziła zespołu." };
-const BASICS: Quote = { fragment: 4, quote: "Ada zna Kubernetes na poziomie podstaw." };
-const TYPESCRIPT: Quote = { fragment: 3, quote: "Ada pisze w TypeScripcie i Pythonie." };
-
-const fact = (text: string, ...quotes: Quote[]): ReplyPart => ({ type: "fact", quotes, text });
-const estimate = (text: string, ...quotes: Quote[]): ReplyPart => ({ type: "estimate", quotes, text });
-const gap = (text: string): ReplyPart => ({ type: "gap", quotes: [], text });
+const HOME = "1.2";
+const NO_TEAM = "4.1";
+const BASICS = "4.2";
+const TYPESCRIPT = "3.3";
 
 /** The kinds of the failures of a reply of one part. */
 function kinds(part: ReplyPart, question = "Czego nie umie?", of: Candidate = candidate): string[] {
   const asked = languageOf(question);
-  const reply: Reply = { language: asked === "en" ? "en" : "pl", parts: [part], notices: [], links: [] };
-  return checkReply(reply, { question, asked, candidate: of }).map(({ kind }) => kind);
+  const checked = reply([part], { language: asked === "en" ? "en" : "pl" }, question);
+  return checkReply(checked, { question, asked, candidate: of }).map(({ kind }) => kind);
 }
 
 test("„na poziomie podstaw” is said of each thing or of what is named beside it", () => {
-  const line = "Kubernetes, Jenkins i Zabbix Ada zna na poziomie podstaw.";
-  const basics: Candidate = {
-    ...candidate,
-    fragments: [...candidate.fragments, { id: 8, title: "Narzędzia", kind: "limitation", text: line }],
-  };
-  const quote: Quote = { fragment: 8, quote: line };
+  const basics = withLine(
+    candidate,
+    "Kubernetes, Jenkins i Zabbix Ada zna na poziomie podstaw.",
+    "Ada knows Kubernetes, Jenkins and Zabbix at a basic level.",
+    "limitation",
+  );
+  const quote = ground("8.1", basics);
   const lost: [text: string, question?: string][] = [
     ["Jenkinsa Ada zna na poziomie podstaw, a Zabbiksa zna biegle."],
     ["Zabbiksa Ada zna biegle, a Jenkinsa na poziomie podstaw."],
@@ -59,9 +57,16 @@ test("„na poziomie podstaw” is said of each thing or of what is named beside
 test("a label that only the question holds is refused, and one of the approved text or of a plain word passes", () => {
   const docker: Candidate = {
     ...candidate,
-    fragments: candidate.fragments.map((each) => ({ ...each, text: each.text.replaceAll("Kubernetes", "Jenkins") })),
+    fragments: candidate.fragments.map((each) => ({
+      ...each,
+      lines: each.lines.map((line) => ({
+        ...line,
+        pl: line.pl.replaceAll("Kubernetes", "Jenkins"),
+        en: line.en.replaceAll("Kubernetes", "Jenkins"),
+      })),
+    })),
   };
-  const quote: Quote = { fragment: 4, quote: "Ada zna Jenkins na poziomie podstaw." };
+  const quote = ground("4.2", docker);
   const refused: [text: string, question: string][] = [
     ["Kubernetes: podstawy.", "Zna Kubernetes?"],
     ["Kubernetes: podstawy.", "zna kubernetesa?"],
@@ -71,7 +76,7 @@ test("a label that only the question holds is refused, and one of the approved t
   ];
   for (const [text, question] of refused) assert.deepEqual(kinds(fact(text, quote), question, docker), ["label"], text);
 
-  const right: [text: string, question: string, quote: Quote][] = [
+  const right: [text: string, question: string, quote: string | Ground][] = [
     ["Jenkins: podstawy.", "Zna Jenkinsa?", quote],
     ["Słabości: nie prowadziła jeszcze żadnego zespołu.", "Jakie ma słabości?", NO_TEAM],
     ["Location: Toruń.", "What is her location?", HOME],
@@ -99,20 +104,13 @@ test("a short right line without Polish letters passes, and one that lost them d
 test("a number word in the question of a gap is read in the question's language when the answer is in another", () => {
   const text = "I have no information about work in 11 shops.";
   const question = "Czy pracowała w jedenastu sklepach?";
-  const reply: Reply = { language: "en", parts: [gap(text)], notices: [], links: [] };
-  assert.deepEqual(checkReply(reply, { question, asked: "en", candidate }), []);
+  assert.deepEqual(checkReply(reply([gap(text)], { language: "en" }, question), { question, asked: "en", candidate }), []);
 });
 
-test("a name of the approved text may be said in English where its quote stands, and an amount where a quote holds one", () => {
-  const store: Quote = { fragment: 2, quote: "Z Magazynu roślin od 05.2024 korzystają na co dzień 3 hurtownie." };
-  const line = "Pytania do programu kosztowały 0,60 USD.";
-  const priced: Candidate = {
-    ...candidate,
-    profile: { ...candidate.profile, english: { "Magazynu roślin": "Plant Store" } },
-    fragments: [...candidate.fragments, { id: 8, title: "Koszt", kind: "fact", text: line }],
-  };
-  const cost: Quote = { fragment: 8, quote: line };
-  assert.deepEqual(kinds(fact("Three wholesalers use Plant Store.", store), "Who uses it?", priced), []);
+test("a name and an amount may be said where a line of the part holds them, in either language", () => {
+  const priced = withLine(candidate, "Pytania do programu kosztowały 0,60 USD.", "The questions to the program cost 0.60 USD.");
+  const cost = ground("8.1", priced);
+  assert.deepEqual(kinds(fact("Three wholesalers use Plant Store.", "2.2"), "Who uses it?", priced), []);
   assert.deepEqual(kinds(fact("Ada works on Plant Store.", HOME), "Who uses it?", priced), ["unbound_name", "unbound_name"]);
   assert.deepEqual(kinds(estimate("Koszt byłby mały: pytania kosztowały 0,60 USD.", cost), "Ile by to kosztowało?", priced), []);
   assert.deepEqual(kinds(estimate("Taki program kosztowałby 0,60 USD.", HOME), "Ile by to kosztowało?", priced), [

@@ -1,9 +1,9 @@
 "use client";
 
-import { createContext, type ReactNode, useContext, useId, useState } from "react";
+import { createContext, type ReactNode, useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { quoteOrder } from "../lib/quotes.ts";
-import type { Answer, Language } from "../lib/types.ts";
+import type { Answer, AnswerTexts, Language, Source } from "../lib/types.ts";
 import { uiText } from "../lib/ui-text.ts";
 import { Icon } from "./icons.tsx";
 
@@ -21,9 +21,12 @@ interface Quotes {
   /** Whether a list that folds is unfolded. */
   isOpen: boolean;
   toggle: () => void;
+  /** Whether a long quote shows all its lines. */
+  isWhole: (source: number) => boolean;
+  toggleWhole: (source: number) => void;
   /** The quote whose number was pressed. */
   marked: number | null;
-  /** Shows the quote of a number that was pressed in `place`, and gives it the focus. */
+  /** Shows the whole quote of a number that was pressed in `place`, and gives it the focus. */
   show: (place: string, source: number) => void;
   /** Gives the focus back to that number. */
   back: () => void;
@@ -62,6 +65,7 @@ export function QuotesScope({
   const id = useId();
   const [chosen, setChosen] = useState<boolean | null>(null);
   const [pressed, setPressed] = useState<{ place: string; source: number } | null>(null);
+  const [whole, setWhole] = useState<ReadonlySet<number>>(new Set());
   if (!areShown && pressed !== null) setPressed(null);
   const isOpen = chosen ?? isOpenAtFirst;
   const order = quoteOrder(answer);
@@ -74,11 +78,19 @@ export function QuotesScope({
     order,
     isOpen,
     toggle: () => setChosen(!isOpen),
+    isWhole: (source) => whole.has(source),
+    toggleWhole: (source) =>
+      setWhole((before) => {
+        const after = new Set(before);
+        if (!after.delete(source)) after.add(source);
+        return after;
+      }),
     marked: pressed?.source ?? null,
     show(place, source) {
       flushSync(() => {
         setChosen(true);
         setPressed({ place, source });
+        setWhole((before) => new Set(before).add(source));
       });
       focusOn(idOf(source));
     },
@@ -92,10 +104,26 @@ export function QuotesScope({
   return <QuotesContext value={quotes}>{children}</QuotesContext>;
 }
 
-/** A longer last word may wrap, so its number is not kept beside it. */
-const GLUED_MAX_CHARS = 24;
+// What stands in one `.glued` never wraps, so it has to fit in the narrowest window. Lengths are in characters.
+const GLUED_MAX_CHARS = 32;
+const NUMBER_CHARS = 3.5;
+/** A longer last word may wrap, and only its end is kept with the numbers. */
+const WHOLE_WORD_MAX_CHARS = 24;
+const WORD_END_CHARS = 8;
 
-/** A part of an answer and the numbers of its quotes after it, the first never alone in a line. */
+/** The end of the last word that is kept with the numbers after it. */
+function keptEnd(text: string): string {
+  const word = [...(/\S*$/.exec(text)?.[0] ?? "")];
+  return (word.length > WHOLE_WORD_MAX_CHARS ? word.slice(-WORD_END_CHARS) : word).join("");
+}
+
+/** How many of `count` numbers stand with the end of the last word: all, or as many as fit while two or more are left. */
+function countBeside(end: string, count: number): number {
+  const fitting = Math.floor((GLUED_MAX_CHARS - [...end].length) / NUMBER_CHARS);
+  return count <= fitting ? count : Math.min(fitting, count - 2);
+}
+
+/** A part of an answer and the numbers of its quotes after it, none ever alone in a line. */
 export function QuotedText({
   text,
   sources,
@@ -110,7 +138,7 @@ export function QuotedText({
   language: Language;
 }) {
   const { numberOf, numberId, show } = useQuotes();
-  const [first, ...others] = [...sources]
+  const numbers = [...sources]
     .sort((left, right) => numberOf(left) - numberOf(right))
     .map((source) => (
       <button
@@ -124,25 +152,94 @@ export function QuotedText({
         {numberOf(source)}
       </button>
     ));
-  if (first === undefined) return text;
-  const lastWord = /\S*$/.exec(text)?.[0] ?? "";
-  if (lastWord.length > GLUED_MAX_CHARS) {
-    return (
-      <>
-        {text}
-        {first}
-        {others}
-      </>
-    );
-  }
+  if (numbers.length === 0) return text;
+  // At its end only: the mark of what is read aloud counts the characters from the start.
+  const said = text.trimEnd();
+  const end = keptEnd(said);
+  const beside = countBeside(end, numbers.length);
   return (
     <>
-      {text.slice(0, text.length - lastWord.length)}
+      {said.slice(0, said.length - end.length)}
       <span className="glued">
-        {lastWord}
-        {first}
+        {end}
+        {numbers.slice(0, beside)}
       </span>
-      {others}
+      {beside === numbers.length ? null : <span className="glued">{numbers.slice(beside)}</span>}
+    </>
+  );
+}
+
+/** A longer quote is cut to the lines that the stylesheet gives `.cut`. */
+const SHORT_QUOTE_MAX_CHARS = 200;
+
+/** Whether the text of `element` has more lines than a cut one shows, whether or not it is cut now. */
+function isOverCut(element: HTMLElement): boolean {
+  const { lineHeight, webkitLineClamp } = getComputedStyle(element);
+  return element.scrollHeight > (Number(webkitLineClamp) + 0.5) * Number.parseFloat(lineHeight);
+}
+
+/**
+ * A quote, a long one cut until the visitor asks for the whole; under a translated one stands whose it is, and a press shows
+ * the approved Polish line.
+ */
+function QuoteText({
+  source: { quote, original },
+  texts,
+  language,
+  isWhole,
+  onToggle,
+}: {
+  source: Source;
+  texts: Pick<AnswerTexts, "translated">;
+  /** Of the answer. */
+  language: Language;
+  isWhole: boolean;
+  onToggle: () => void;
+}) {
+  const quoteRef = useRef<HTMLSpanElement>(null);
+  const [canFold, setCanFold] = useState(false);
+  const { isOpen } = useQuotes();
+  const isLong = [...quote].length > SHORT_QUOTE_MAX_CHARS;
+
+  // In a wide row a long quote may fit in the lines it has, and then there is nothing to fold. Measured at once when the list
+  // unfolds, so that the button stands there before the page scrolls to the quote.
+  useLayoutEffect(() => {
+    const element = quoteRef.current;
+    if (element === null || !isLong) return;
+    const measure = () => setCanFold(isOverCut(element));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [isLong, isOpen]);
+
+  const isTranslated = original !== undefined;
+  const shown = (
+    <span ref={quoteRef} lang={isTranslated ? "en" : "pl"} className={isLong && !isWhole ? "said cut" : "said"}>
+      {isTranslated ? `“${quote}”` : `„${quote}”`}
+    </span>
+  );
+  return (
+    <>
+      {isTranslated ? (
+        <details className="translated">
+          <summary>
+            {shown}
+            <span className="aside">
+              {texts.translated.en}
+              <Icon name="chevron" size={16} />
+            </span>
+          </summary>
+          <p lang="pl">„{original}”</p>
+        </details>
+      ) : (
+        <p>{shown}</p>
+      )}
+      {isLong && canFold ? (
+        <button type="button" className="small-link" aria-expanded={isWhole} onClick={onToggle}>
+          {uiText[isWhole ? "fold_quote" : "whole_quote"][language]}
+        </button>
+      ) : null}
     </>
   );
 }
@@ -153,18 +250,22 @@ export function QuotedText({
  */
 export function QuoteList({
   answer: { language, sources, grounds, process },
+  texts,
   heading: Heading,
   isFoldable,
 }: {
   answer: Answer;
+  texts: Pick<AnswerTexts, "translated">;
   /** One level under the question. */
   heading: "h3" | "h4";
   isFoldable: boolean;
 }) {
-  const { numberOf, idOf, order, isOpen, toggle, marked, back } = useQuotes();
+  const { numberOf, idOf, order, isOpen, toggle, isWhole, toggleWhole, marked, back } = useQuotes();
   const listId = useId();
   if (sources.length === 0) return null;
-  const heading = `${uiText.sources_heading[language]}: ${sources.length}`;
+  // An English answer stored before the text had an English quotes the Polish.
+  const isTranslated = sources.some(({ original }) => original !== undefined);
+  const heading = `${uiText[isTranslated ? "translated_heading" : "sources_heading"][language]}: ${sources.length}`;
   return (
     <section className={isFoldable ? "quotes foldable" : "quotes"} lang={language}>
       <Heading className="quotes-heading">{heading}</Heading>
@@ -178,16 +279,21 @@ export function QuoteList({
       ) : null}
       <ul id={listId} className={isOpen ? "open" : undefined}>
         {order.map((source) => {
-          const { title, quote } = sources[source];
+          const { title } = sources[source];
           const isMarked = source === marked;
           return (
             <li key={source} id={idOf(source)} tabIndex={-1} className={isMarked ? "marked" : undefined}>
               {/* An answer stored before its grounds were kept, or by the process mode, has no numbers in its text. */}
               {grounds === null || process !== null ? null : <span className="number">{numberOf(source)}</span>}
               <div>
-                {/* The approved text is Polish, whatever the language of the answer. */}
-                <p lang="pl">„{quote}”</p>
-                <p className="quote-title" lang="pl">
+                <QuoteText
+                  source={sources[source]}
+                  texts={texts}
+                  language={language}
+                  isWhole={isWhole(source)}
+                  onToggle={() => toggleWhole(source)}
+                />
+                <p className="quote-title" lang={isTranslated ? "en" : "pl"}>
                   {title}
                 </p>
                 {isMarked ? (

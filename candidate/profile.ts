@@ -7,6 +7,7 @@ const SITE_URL = "http://localhost:3000";
 
 export const profile: Profile = {
   name: "Ada Przykładowa",
+  pronoun: { pl: "ona", en: "she" },
   nameForms: ["ada", "ady", "adzie", "adę", "adą", "ado", "przykładowa", "przykładowej", "przykładową"],
   company: "Firma Przykładowa",
   companyForms: ["firma przykładowa", "firmy przykładowej", "firmie przykładowej"],
@@ -14,10 +15,9 @@ export const profile: Profile = {
   roleForms: ["automation engineer"],
   spokenNames: ["Ada Przykładowa", "Firma Przykładowa", "Magazyn roślin"],
   english: { "Magazyn roślin": "Plant Store", "Magazynu roślin": "Plant Store", "Magazynie roślin": "Plant Store" },
-  answered: [
-    { question: "Może zacząć w poniedziałek?", says: ["po miesięcznym wypowiedzeniu"] },
-    { question: "Pokieruje dwiema osobami?", says: ["nie prowadziła zespołu"] },
-  ],
+  unfinished: [],
+  once: [],
+  companySide: { opens: ["Według strony firmaprzykladowa.example"], names: [] },
   siteUrl: SITE_URL,
   email: "ada@example.com",
   slug: "ada-przykladowa",
@@ -29,7 +29,8 @@ export const profile: Profile = {
     {
       id: "docs",
       url: `${SITE_URL}/docs`,
-      label: { pl: "Jak podłączyć agenta", en: "How to connect an agent (in Polish)" },
+      englishUrl: `${SITE_URL}/docs?lang=en`,
+      label: { pl: "Jak podłączyć agenta", en: "How to connect an agent" },
     },
   ],
   autoLinks: [{ fragment: 6, includes: "/docs", link: "docs" }],

@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  type FormEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -10,11 +9,16 @@ import {
   useRef,
   useState,
 } from "react";
+import { formatCount } from "../lib/format.ts";
+import type { MannerState } from "../lib/kept-manner.ts";
+import { MESSAGE_COUNT_FROM, MESSAGE_MAX_CHARS, messageLength } from "../lib/limits.ts";
 import type { ChatTexts, Language } from "../lib/types.ts";
 import { uiText } from "../lib/ui-text.ts";
 import { DictateButton, DictationNote, DictationStrip, type Dictation } from "./dictation.tsx";
+import { losesFocusWith, useEscape } from "./escape.ts";
+import { useGrowing } from "./growing.ts";
 import { MannerIcons, MindPanel } from "./manner.tsx";
-import type { Manner, MannerState } from "./manner-state.ts";
+import type { Manner } from "./manner-state.ts";
 import { PressButton } from "./press-button.tsx";
 import type { Tip } from "./tooltip.tsx";
 
@@ -39,6 +43,33 @@ function useIconsRow(field: RefObject<HTMLTextAreaElement | null>) {
   return { icons, isOwnRow };
 }
 
+/** How long the question is, once it nears the limit, and past it what to cut; null before that. */
+function lengthText(input: string, language: Language): string | null {
+  const length = messageLength(input);
+  if (length < MESSAGE_COUNT_FROM) return null;
+  const over = length - MESSAGE_MAX_CHARS;
+  return uiText[over > 0 ? "length_over" : "length_count"][language]
+    .replace("{n}", () => formatCount(length, language))
+    .replace("{max}", () => formatCount(MESSAGE_MAX_CHARS, language))
+    .replace("{over}", () => formatCount(over, language));
+}
+
+const ANNOUNCED_AFTER_MS = 1000;
+
+/** Says `text` to a screen reader once it has stood for a while: said with every key, it would drown the typing. */
+function LengthAnnouncer({ text }: { text: string | null }) {
+  const [announced, setAnnounced] = useState(text);
+  useEffect(() => {
+    const waiting = setTimeout(() => setAnnounced(text), ANNOUNCED_AFTER_MS);
+    return () => clearTimeout(waiting);
+  }, [text]);
+  return (
+    <p className="visually-hidden" role="status">
+      {announced}
+    </p>
+  );
+}
+
 /** The foot of the chat: the field of the question, with how the answers are to be. */
 export function Composer({
   texts,
@@ -46,6 +77,7 @@ export function Composer({
   language,
   busy,
   field,
+  describedBy,
   input,
   onInput,
   dictation,
@@ -65,6 +97,8 @@ export function Composer({
   /** An answer or a rewrite is on its way. */
   busy: boolean;
   field: RefObject<HTMLTextAreaElement | null>;
+  /** The id of what the visitor is asked not to type. */
+  describedBy: string;
   input: string;
   onInput: (input: string) => void;
   dictation: Dictation;
@@ -83,11 +117,13 @@ export function Composer({
   const foot = useRef<HTMLElement>(null);
   const mindButton = useRef<HTMLButtonElement>(null);
   const { icons, isOwnRow } = useIconsRow(field);
+  useGrowing(field, input);
+  const length = lengthText(input, language);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (input.trim() === "") field.current?.focus();
-    else onSubmit();
+  function send(focusField: boolean) {
+    const isEmpty = input.trim() === "";
+    if (isEmpty || focusField) field.current?.focus();
+    if (!isEmpty) onSubmit();
   }
 
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -98,9 +134,11 @@ export function Composer({
   }
 
   function openMind(open: boolean) {
-    if (!open) mindButton.current?.focus();
+    if (!open && losesFocusWith(document.getElementById(panelId))) mindButton.current?.focus();
     onMindOpen(open);
   }
+
+  useEscape(mindOpen, () => openMind(false), () => foot.current);
 
   return (
     <footer ref={foot} className="composer">
@@ -121,8 +159,9 @@ export function Composer({
         />
       ) : null}
       {dictation.isOpen ? <DictationStrip dictation={dictation} language={language} /> : null}
+      {length === null || dictation.isOpen ? null : <p className="length">{length}</p>}
       {/* Hidden, not taken away: it keeps the caret, where a dictated text lands. */}
-      <form hidden={dictation.isOpen} onSubmit={submit}>
+      <div className="ask" hidden={dictation.isOpen}>
         <div
           className={isOwnRow ? "field icons-under" : "field"}
           onClick={(event) => {
@@ -153,6 +192,7 @@ export function Composer({
             autoComplete="off"
             placeholder={texts.placeholder[language]}
             aria-label={uiText.field_label[language]}
+            aria-describedby={describedBy}
             value={input}
             onChange={(event) => onInput(event.target.value)}
             onKeyDown={keyDown}
@@ -160,10 +200,12 @@ export function Composer({
           <DictateButton dictation={dictation} language={language} />
         </div>
         {/* With an empty field it only gives that the focus. */}
-        <button type="submit" className="send" disabled={busy}>
+        <PressButton className="send" disabled={busy} onPress={send}>
           {uiText.send[language]}
-        </button>
-      </form>
+        </PressButton>
+        {/* Not before the box, where the stylesheet looks for what stands over it. */}
+        <LengthAnnouncer text={length} />
+      </div>
       <DictationNote dictation={dictation} texts={texts} email={email} language={language} />
     </footer>
   );

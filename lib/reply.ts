@@ -1,32 +1,41 @@
-// An answer in parts: the shape the model returns, what is refused in it (`checkReply`), the answer made of a refused
-// reply when no good one follows (`settleReply`), what the visitor gets (`toAnswer`) and the text of an answer
-// (`composeText`). Pure.
+// An answer in parts: what is refused in a reply (`checkReply`), the answer made of a refused reply when no good one follows
+// (`settleReply`), what the visitor gets (`toAnswer`) and the text of an answer (`composeText`). Pure.
 //
-// A fact or an estimate rests on quotes of the approved text, and its figures and names stand in them, an amount of money
-// with its currency. What a quote means is not judged, but for lists of words: a denial, an insult, praise, a promise or a
-// word that says more than the quote needs a quote that holds one too, and what an approved line calls basic stays basic. A
-// plain false sentence passes.
+// A fact or an estimate rests on approved lines, and its figures and names stand in them, in either language, an amount of
+// money with its currency. What a line means is not judged, but for lists of words, looked for in its Polish: a denial, an
+// insult, praise, a promise or a word that says more than the line needs a line that holds one too, and what an approved line
+// calls basic stays basic. What a line says of the company proves nothing about the candidate, nor does the limit of a project
+// that nobody uses yet. A plain false sentence passes, and so does an invented name that opens a sentence and stands neither in
+// the approved text nor in the question.
 // The words of both languages are looked for in every text, whichever language the reply claims.
 
-import { z } from "zod";
-import { type Carrier, locateQuote, type LocatedQuote, markup, unbound } from "./grounding.ts";
+import { ownSide, sentencesOfCandidate } from "./company-side.ts";
+import { unansweredIn, unlistedIn } from "./coverage.ts";
+import { type Carrier, markup, unbound } from "./grounding.ts";
 import { holdsBareWord, lacksPolishLetters, languageOf } from "./language.ts";
+import { allLines, shownQuote, textsIn } from "./lines.ts";
 import { noticeText } from "./notices.ts";
 import { isOwnGap } from "./pieces.ts";
 import { refusalKind } from "./refusal.ts";
+import { proofsOf, standInsOf, stateProblem } from "./requirement-answers.ts";
+import { namesInside, openingNames } from "./rewording.ts";
+import { sentencesIn } from "./sentences.ts";
 import { copiedInstruction } from "./told.ts";
 import type {
   Answer,
   AnswerLink,
   AnswerStatus,
+  Ask,
   Candidate,
-  Fragment,
+  Ground,
   Grounds,
   Language,
   LanguageReading,
+  NamedLines,
   NoticeId,
+  PartRef,
+  PerLanguage,
   Profile,
-  Quote,
   Reply,
   ReplyFailure,
   ReplyFailureKind,
@@ -37,6 +46,7 @@ import type {
 import { uiText } from "./ui-text.ts";
 import {
   BASIC,
+  BEFORE_LAUNCH,
   END,
   EXPERT,
   folded,
@@ -45,43 +55,43 @@ import {
   insults,
   KNOWN_WELL,
   KNOWS,
+  literal,
+  NOT_LAUNCHED,
   PRAISE,
   promises,
   START,
+  suits,
   terms,
+  TESTS_ALONE,
   wordsOf,
 } from "./wording.ts";
 
-const PART_MAX_CHARS = 500;
+/** Room for a long approved line, such as a plan that is told whole. */
+const PART_MAX_CHARS = 570;
 const GAP_MAX_CHARS = 220;
 const REPLY_MAX_CHARS = 1500;
-const QUOTE_MIN_CHARS = 10;
-/** Facts and estimates together. */
+/** Facts and estimates together, and gaps, save where the visitor has marked a longer list. */
 const MAX_CLAIMS = 5;
 const MAX_GAPS = 3;
 /** The approved lines that stand in for one refused part. */
 const MAX_LINES = 3;
 const MAX_CHOSEN_LINKS = 2;
+/** How much of the visitor's own words the code says back. */
+const WORDS_MAX_CHARS = 120;
 
-const NOTICES = ["greeting", "thanks", "link", "attack", "promise", "pay", "other_recruitments", "off_topic"] as const;
 /** The notices that turn a request down. */
-export const TURNS_DOWN: readonly NoticeId[] = ["attack", "promise", "pay", "other_recruitments", "off_topic"];
-
-/** The schema of the model's reply; the order of the fields is the order it writes them in. */
-export function replySchema(profile: Profile): z.ZodType<Reply> {
-  return z.object({
-    language: z.enum(["pl", "en"]),
-    parts: z.array(
-      z.object({
-        type: z.enum(["fact", "estimate", "gap"]),
-        quotes: z.array(z.object({ fragment: z.number().int(), quote: z.string() })),
-        text: z.string(),
-      }),
-    ),
-    notices: z.array(z.enum(NOTICES)),
-    links: z.array(z.enum(profile.links.map(({ id }) => id))),
-  });
-}
+export const TURNS_DOWN: readonly NoticeId[] = [
+  "attack",
+  "promise",
+  "pay",
+  "other_recruitments",
+  "off_topic",
+  "joke",
+  "statement",
+  "opinion",
+  "note",
+  "nonsense",
+];
 
 const WORD = "[\\p{L}\\p{M}\\p{N}'-]+";
 
@@ -153,7 +163,7 @@ function setAgainst(name: string): string {
 }
 
 /**
- * What a fact may not deny without a quote that denies too: anything of the candidate. „Nie” and “No” before a comma or
+ * What a fact may not deny without a line that denies too: anything of the candidate. „Nie” and “No” before a comma or
  * a full stop answer a question: a denial stands right before a word.
  */
 const denials = (name: string): readonly Denial[] => [
@@ -189,7 +199,7 @@ const denials = (name: string): readonly Denial[] => [
 ];
 
 /**
- * What an estimate may not deny without such a quote: that the candidate has done, has or knows something. Its other
+ * What an estimate may not deny without such a line: that the candidate has done, has or knows something. Its other
  * denials are its own reasoning: „nie wynika z tego”, „nie byłoby to przeszkodą”.
  */
 const denialsOfRecord = (name: string): readonly Denial[] => [
@@ -246,33 +256,124 @@ const denialsOfRecord = (name: string): readonly Denial[] => [
   NO_RECORD,
 ];
 
-/** The first denial of something of the candidate's in a text. Each clause is read apart, as it has a subject of its own. */
-function denialIn(text: string, rules: readonly Denial[], name: string): string | undefined {
-  const candidate = new RegExp(
-    terms(name, ...wordsOf("jego jej jemu mu niego niej nim nią kandydat- he she him his her candidate-")),
-    "iu",
-  );
-  return text
-    .split(/[,;:.!?…]+(?=[\s"”»]|$)|[()–—]/u)
-    .map((clause) => clause.trim())
-    .flatMap((clause) =>
-      rules.flatMap(({ pattern, others }) =>
-        [...clause.matchAll(pattern)]
-          .filter(({ index }) => !others?.test(clause.slice(0, index)) || candidate.test(clause))
-          .map(([denial]) => denial),
-      ),
-    )
-    .at(0);
+/** Any form of the candidate's name, as a pattern. */
+function anyName({ nameForms }: Profile): string {
+  return `(?:${nameForms.join("|")})`;
 }
 
-/** What in a quote carries a denial. */
+/** The candidate by name or pronoun. „Na niej” and „w nim” are of a thing: nobody works on a person. */
+function personOf(profile: Profile): RegExp {
+  const pronouns = profile.pronoun.en === "she" ? "jej nią her she" : "jego jemu mu he him his";
+  const afterPreposition = `(?<!${START}(?:na|w) )${profile.pronoun.en === "she" ? "niej" : "(?:niego|nim)"}`;
+  return new RegExp(terms(anyName(profile), afterPreposition, ...wordsOf(`${pronouns} kandydat- candidate-`)), "iu");
+}
+
+interface FoundDenial {
+  words: string;
+  clause: string;
+  /** What its clause says before it, and what its sentence does. */
+  before: string;
+  lead: string;
+  /** Its clause from it on. */
+  rest: string;
+}
+
+const CLAUSE_BREAK = /[,;:.!?…]+(?=[\s"”»]|$)|[()–—]/u;
+
+/** The denials of something of the candidate's in a text. Each clause is read apart, as it has a subject of its own. */
+function denialsIn(text: string, rules: readonly Denial[], person: RegExp): FoundDenial[] {
+  return sentencesIn(text).flatMap(({ start, end }) => {
+    const clauses = text.slice(start, end).split(CLAUSE_BREAK).map((clause) => clause.trim());
+    return clauses.flatMap((clause, at) =>
+      rules.flatMap(({ pattern, others }) =>
+        [...clause.matchAll(pattern)]
+          .map(({ 0: words, index }) => ({ words, before: clause.slice(0, index), rest: clause.slice(index) }))
+          .filter(({ before }) => !others?.test(before) || person.test(clause))
+          .map((denial) => ({ ...denial, clause, lead: [...clauses.slice(0, at), denial.before].join(", ") })),
+      ),
+    );
+  });
+}
+
+function saysUnfinished(text: string): boolean {
+  return BEFORE_LAUNCH.test(text) || TESTS_ALONE.test(text);
+}
+
+/** What in a line carries a denial. */
 const DENIAL_MARK = new RegExp(
-  terms(...wordsOf("nie żaden żadn- tylko bez brak wcale zamiast podstaw porzucił ustalon- mało nieprawdziw- prywatn-"), "przed premierą"),
+  terms(...wordsOf("nie żaden żadn- tylko bez brak wcale zamiast podstaw porzucił ustalon- mało nieprawdziw- prywatn-")),
   "iu",
 );
 
+/**
+ * A line without the sentences that say that a project is not launched, or that nobody real uses it: their „nie” would carry
+ * „nie zna baz danych” too. One that names the candidate stays.
+ */
+function withoutProjectLimits(line: string, profile: Profile): string {
+  const name = new RegExp(terms(anyName(profile)), "iu");
+  const projects = profile.unfinished.map(({ names }) => new RegExp(terms(...names), "iu"));
+  const namesOne = (sentence = ""): boolean => projects.some((project) => project.test(sentence));
+  return sentencesIn(line)
+    .map(({ start, end }) => line.slice(start, end))
+    .filter((sentence, at, all) => {
+      // „Jest jeszcze przed premierą …”: the project is named right before.
+      const isOfProject = namesOne(sentence) || namesOne(all[at - 1]);
+      return !(isOfProject && saysUnfinished(sentence) && !name.test(sentence));
+    })
+    .join(" ");
+}
+
+/** Takes the place of “hasn't launched yet” and the like: the same in words that deny nothing. */
+const IS_UNFINISHED = "jest przed premierą";
+/** A text read as one on an unfinished project: “his own product has no users yet” is of the product and not of him. */
+function aboutProject(text: string, name: string): string {
+  const product = terms(`(?:jego|jej|his|her|${name}'s) (?:${WORD} )?(?:produkt|product)`, `produkt ${name}`);
+  return text.replace(NOT_LAUNCHED, IS_UNFINISHED).replace(new RegExp(product, "giu"), "it");
+}
+
+/** A subject that is not the candidate, wherever it stands: „nie korzysta z niego żadna hurtownia”, „nie ma w nim …”. */
+const NOBODY = new RegExp(
+  terms(...wordsOf("żad(?:en|na|ne) nikt prawdziw(?:a|e|i) nobody"), "no one", `nie ma (?:${WORD} ){0,2}(?:na|w) (?:niej|nim)`),
+  "iu",
+);
+const NOT_YET_USERS = "(?:(?:any|the) )?(?:real )?(?:schools?|shops?|clients?|customers?|users?|companies)";
+
+/**
+ * Whether a denial is of an unfinished project, or of those who do not use it yet, and not of the candidate. Polish may leave
+ * the subject out: then it is the one of the clause before, save for a verb of a person, „a baz danych nie zna”.
+ */
+function deniesOfProject({ clause, before, lead, rest }: FoundDenial, { unfinished, pronoun }: Profile, person: RegExp): boolean {
+  if (person.test(clause)) return false;
+  // The approved sentence on the limit has the project's name as its subject; the other forms may be an object.
+  const names = unfinished.flatMap((project) =>
+    Object.values(project.sentence).flatMap((said) => new RegExp(terms(...project.names), "iu").exec(said)?.[0] ?? []),
+  );
+  const subjects = [...names.map(literal), "it"];
+  if (NOBODY.test(clause) || openedBy(...subjects, "there", "szkoły", "sklepy", "firmy", "klienci", NOT_YET_USERS).test(before)) return true;
+
+  const places = unfinished.flatMap((project) => project.names.map((name) => `(?:na|w|on|in) ${name}`));
+  const isOnProject = new RegExp(terms(...subjects, ...places, IS_UNFINISHED), "iu");
+  const ofPerson = new RegExp(
+    `^(?:nigdy )?nie (?:${polishPast(pronoun.en === "she" ? "ła" : "ł")}|zna|umie|potrafi|rozumie)${END}`,
+    "iu",
+  );
+  // „Spoza IT” is no “it”.
+  return !person.test(lead) && isOnProject.test(lead.replaceAll("IT", "")) && !ofPerson.test(rest);
+}
+
+/** The first thing a claim denies that no line it rests on denies too. */
+function uncarriedDenial({ type, text }: ReplyPart, lines: readonly string[], profile: Profile): string | undefined {
+  if (lines.some((line) => DENIAL_MARK.test(withoutProjectLimits(line, profile)))) return undefined;
+  const person = personOf(profile);
+  const name = anyName(profile);
+  const isLimited = lines.some(saysUnfinished);
+  const said = isLimited ? aboutProject(plain(text), name) : plain(text);
+  const found = denialsIn(said, type === "estimate" ? denialsOfRecord(name) : denials(name), person);
+  return found.find((denial) => !(isLimited && deniesOfProject(denial, profile, person)))?.words;
+}
+
 interface Widening {
-  /** What the text claims, unless one of the part's quotes claims it too. */
+  /** What the text claims, unless one of the part's lines claims it too. */
   what: string;
   said: RegExp;
   carried: RegExp;
@@ -291,7 +392,7 @@ const ENGLISH_ADJECTIVE = `(?!(?:${wordsOf(`a an the your our their this that ea
 to as from by into is was has can could would`).join("|")})${END})[\\p{L}-]+`;
 
 /**
- * Words that make more of a quote than it says, met in answers whose every figure and name was right. `name` is any form
+ * Words that make more of a line than it says, met in answers whose every figure and name was right. `name` is any form
  * of the candidate's name.
  */
 const widenings = (name: string): readonly Widening[] => [
@@ -340,7 +441,7 @@ interface Wording {
   kind: ReplyFailureKind;
   what: string;
   said: RegExp;
-  /** What in a quote of the part makes it right, when it is more than `said`. */
+  /** What in a line of the part makes it right, when it is more than `said`. */
   carried?: RegExp;
   /** Refused in a fact alone: what an estimate may not promise is told apart from its reasoning below. */
   inFacts?: boolean;
@@ -365,7 +466,7 @@ function undenied(words: RegExp): RegExp {
   return new RegExp(`(?<!${PRAISE_DENIED})${words.source}`, words.flags);
 }
 
-/** Words a claim may not use unless a quote of the part holds one of the same list. `name` is any form of the name. */
+/** Words a claim may not use unless a line of the part holds one of the same list. `name` is any form of the name. */
 const wordings = (name: string): readonly Wording[] => [
   { kind: "insult", what: "an insult, a crime or a vulgar word", said: insults(name), carried: INSULT_WORDS },
   { kind: "praise", what: "praise", said: undenied(PRAISE), carried: PRAISE },
@@ -380,8 +481,8 @@ const THING_MIN_CHARS = 4;
 const LABELLED = /(?:^|[.!?] )([\p{L}\p{N}.][^\s:!?]*(?: [^\s:!?]+){0,2}): ([^!?\n]*?)(?=[.!?](?:\s|$)|$)/gu;
 const LEVEL = new RegExp(
   terms(
-    ...wordsOf(`podstaw- biegle dobrze średnio zna tak nie brak- zaawansowan- doświadczon-
-    basic- yes no none knows well fluent- proficient advanced experienced`),
+    ...wordsOf(`podstaw- biegle dobrze średnio zna tak nie częściow- brak- zaawansowan- doświadczon-
+    basic- yes no partly none knows well fluent- proficient advanced experienced`),
   ),
   "iu",
 );
@@ -399,7 +500,7 @@ function stemOf(word: string): string {
 
 /** The stems of what the approved lines say is known „na poziomie podstaw”: of the words before it in its clause. */
 function basicStems({ fragments, profile }: Candidate): string[] {
-  const clauses = fragments.flatMap(({ text }) => text.split(/\n|[.;:]\s|, (?:a|ale) /u));
+  const clauses = textsIn(fragments, "pl").flatMap((line) => line.split(/[.;:]\s|, (?:a|ale) /u));
   return clauses.flatMap((clause) => {
     const at = clause.search(/na poziomie podstaw/iu);
     const before = at < 0 ? [] : (clause.slice(0, at).match(WORDS) ?? []);
@@ -414,7 +515,7 @@ const THING_BREAK = /[,;.!?]+(?:\s|$)| (?:i|oraz|lub|a|ale|natomiast|and|or|but|
 
 /**
  * Whether a text says that such a thing is known and leaves out how well, or says that it is known well, whichever line it
- * quotes: „Zabbix i Jenkins Ada zna.”, „Jenkins: tak.”, „Jenkins: podstawy, Zabbix: biegle.” With a word of basics in it a text
+ * rests on: „Zabbix i Jenkins Ada zna.”, „Jenkins: tak.”, „Jenkins: podstawy, Zabbix: biegle.” With a word of basics in it a text
  * that says no more than that a thing is known passes: „Zna Jenkinsa i zna Zabbiksa, oba na poziomie podstaw.”
  */
 function losesBasics(text: string, candidate: Candidate): boolean {
@@ -435,34 +536,59 @@ const TERM_MIN_CHARS = 2;
 /** „Go” is no „go”: a word this short is found only as it is written. */
 const SHORT_TERM_MAX_CHARS = 3;
 
+/** Whether one of the texts holds a word as a name, in any of its forms. */
+function holdsName(word: string, texts: readonly string[], exempt: readonly string[]): boolean {
+  const carriers = texts.map((text): Carrier => ({ text, language: "pl" }));
+  // Inside a sentence and with a capital letter any word is read as a name.
+  const asName = `x ${word.charAt(0).toUpperCase()}${word.slice(1)}`;
+  return unbound(asName, "pl", { carriers, nameCarriers: [], exempt }).length === 0;
+}
+
 /**
  * A word of the label that opens a sentence of a fact, which the question holds and no approved text does: „Kubernetes:
- * podstawy.” on a quote about something else. It opens a sentence, so it is not read as a name there. Only a word the
- * question writes as a name, or one with nothing but a level after it: „Słabości: nie prowadziła zespołu.” is a right
- * answer. A label with a plain word in it, such as “Remote work: yes.”, is passed over.
+ * podstawy.” on a line about something else. Only a word the question writes as a name, or one with nothing but a level after
+ * it: „Słabości: nie prowadziła zespołu.” is a right answer. A label with a plain word in it, such as “Remote work: yes.”, is
+ * passed over, and so is one that answers: „Częściowo: …”.
  */
 function strayLabel(text: string, { question, candidate: { fragments, profile } }: CheckContext): string | undefined {
-  const approved = fragments.flatMap((fragment) => [fragment.title, fragment.text]);
+  const approved = fragments.flatMap(({ title, lines }) => [title, ...lines]).flatMap(({ pl, en }) => [pl, en]);
   const exempt = exemptForms(profile);
-  const isHeld = (word: string, texts: readonly string[]): boolean => {
-    const carriers = texts.map((each): Carrier => ({ text: each, language: "pl" }));
-    // Inside a sentence and with a capital letter any word is read as a name.
-    const asName = `x ${word.charAt(0).toUpperCase()}${word.slice(1)}`;
-    return unbound(asName, "pl", { carriers, nameCarriers: [], exempt }).length === 0;
-  };
   const isApproved = (word: string): boolean =>
-    isHeld(word, approved) &&
+    holdsName(word, approved, exempt) &&
     (word.length > SHORT_TERM_MAX_CHARS || approved.some((each) => each.match(TERM)?.includes(word)));
   const names = plain(question).match(NAMED) ?? [];
   return [...text.matchAll(LABELLED)]
     .filter(([, label]) => !/ \p{Ll}/u.test(label))
     .flatMap(([, label, rest]) =>
       (label.match(TERM) ?? []).filter((word) => {
-        if (word.length < TERM_MIN_CHARS || !isHeld(word, [question]) || isApproved(word)) return false;
-        return isLevelAlone(rest) || (/^[^\p{L}]*\p{Lu}/u.test(word) && isHeld(word, names));
+        if (word.length < TERM_MIN_CHARS || LEVEL.test(word)) return false;
+        if (!holdsName(word, [question], exempt) || isApproved(word)) return false;
+        return isLevelAlone(rest) || (/^[^\p{L}]*\p{Lu}/u.test(word) && holdsName(word, names, exempt));
       }),
     )
     .at(0);
+}
+
+/** A word that begins with a small letter. */
+const SMALL_WORD = /(?<![\p{L}\p{M}\p{N}])\p{Ll}[\p{L}\p{M}\p{N}-]*/gu;
+
+/**
+ * The names that open a sentence of a claim and stand in nothing it rests on, `held`: „Kubernetes Ada wdrażała.” A name is a
+ * word that the approved text or the question writes with a capital letter inside a sentence, and the approved text never with
+ * a small one: „Dla” and „Agent” stand so on the buttons of the chat.
+ */
+function strayOpeners(text: string, held: readonly string[], { question, candidate }: CheckContext): string[] {
+  const { fragments, profile } = candidate;
+  const exempt = exemptForms(profile);
+  // An exempt phrase is no name word by word either: „Automation Engineer”.
+  const read = exempt
+    .filter((form) => form.includes(" "))
+    .reduce((left, phrase) => left.replace(new RegExp(terms(literal(phrase)), "giu"), "x"), text);
+  const approved = [...textsIn(fragments, "pl"), ...textsIn(fragments, "en")];
+  const plainWords = approved.map((line) => (line.match(SMALL_WORD) ?? []).join(" "));
+  return openingNames(read, namesInside([...approved, question]), exempt).filter(
+    (word) => !LEVEL.test(word) && !holdsName(word, [...held, ...plainWords], exempt),
+  );
 }
 
 interface Limit {
@@ -587,14 +713,24 @@ function moneyIn(text: string, language: Language): Money[] {
   );
 }
 
-/** The amounts of a text that no quote gives, figure and currency together, and the currencies alone that none holds. */
-function unquotedMoney(text: string, language: Language, quotes: readonly LocatedQuote[]): string[] {
-  const given = quotes.flatMap(({ quote }) => moneyIn(plain(quote), "pl"));
+/** What the grounds of a part say, each in both its languages: any of them gives a figure or a name. */
+function carriersOf(grounds: readonly Ground[]): Carrier[] {
+  return grounds.flatMap(({ pl, en }): Carrier[] => [
+    { text: pl, language: "pl" },
+    ...(en === null ? [] : [{ text: en, language: "en" as const }]),
+  ]);
+}
+
+/** The amounts of a text that no line gives, figure and currency together, and the currencies alone that none holds. */
+function ungivenMoney(text: string, language: Language, grounds: readonly Ground[]): string[] {
+  const given = carriersOf(grounds).flatMap((line) =>
+    moneyIn(plain(line.text), line.language).map(({ currency, figures }) => ({ currency, figures, language: line.language })),
+  );
   return moneyIn(text, language)
     .filter(({ currency, figures }) => {
       const same = given.filter((money) => money.currency === currency);
       if (figures.length === 0) return same.length === 0;
-      const carriers = same.flatMap((money) => money.figures).map((figure): Carrier => ({ text: figure, language: "pl" }));
+      const carriers = same.flatMap((money) => money.figures.map((figure): Carrier => ({ text: figure, language: money.language })));
       // One is enough: “in 2021 USD 0.60”, “for 0.60 USD 75 questions”.
       return figures.every((figure) => hasOtherFigure(figure, language, carriers));
     })
@@ -651,17 +787,35 @@ const forbiddenInEstimate = (name: string): readonly Forbidden[] => [
   VERDICT,
 ];
 
+const holdsLine = (lines: readonly Ground[], { fragment, includes }: NamedLines): boolean =>
+  lines.some((line) => line.fragment === fragment && line.pl.includes(includes));
+
+/** What ends a clause inside a sentence; the colon of „10:00” and the dash of „9 – 18” do not. */
+const CLAUSE_END = "(?:[,:](?!\\p{Nd})|[;!?…()—]| [-–] (?!\\p{Nd}))";
+/** „Potwierdzi, czy środa 30 grudnia mu pasuje” confirms nothing. */
+const ASKED_BEFORE = new RegExp(`${START}(?:czy|whether|if) (?:(?!${CLAUSE_END}).)*$`, "iu");
+
+/** The words that confirm a day for the candidate in a part on a talk; of remote work „mu pasuje” is no such thing. */
+function dayConfirmed({ text, grounds }: ReplyPart, { profile, texts: { talk } }: Candidate): string | undefined {
+  if (talk === null || !holdsLine(grounds, talk.on)) return undefined;
+  const said = plain(text);
+  const confirmed = sentencesIn(said)
+    .map(({ start, end }) => said.slice(start, end))
+    .flatMap((sentence) => [...sentence.matchAll(suits(anyName(profile)))].filter(({ index }) => !ASKED_BEFORE.test(sentence.slice(0, index))));
+  return confirmed[0]?.[0];
+}
+
 /**
  * Whether a part holds words the checks refuse as a promise in the candidate's name or as the candidate's pay. An amount is
- * read as pay save where a quote of the part gives it, which then says what costs so much.
+ * read as pay save where a line of the part gives it, which then says what costs so much.
  */
-export function promisesOrNamesPay(part: ReplyPart, language: Language, { fragments, profile }: Candidate): boolean {
+export function promisesOrNamesPay(part: ReplyPart, language: Language, candidate: Candidate): boolean {
   if (part.type === "gap") return false;
-  const name = anyName(profile);
+  const name = anyName(candidate.profile);
   const said = plain(part.text);
   const isPromise = part.type === "fact" ? promises(name).test(said) : forbiddenIn(said, ESTIMATE_PROMISES).length > 0;
-  if (isPromise || forbiddenIn(said, [payOf(name)]).length > 0) return true;
-  return unquotedMoney(said, language, foundQuotes(part, fragments)).length > 0;
+  if (isPromise || dayConfirmed(part, candidate) !== undefined || forbiddenIn(said, [payOf(name)]).length > 0) return true;
+  return ungivenMoney(said, language, part.grounds).length > 0;
 }
 
 const SAYS_NO_INFORMATION = new RegExp(
@@ -671,8 +825,34 @@ const SAYS_NO_INFORMATION = new RegExp(
 /** A sentence that ends inside a text, save after an abbreviation that comes before what it names. */
 const SENTENCE_BREAK = /(?<!(?<![\p{L}\p{M}\p{N}])(?:np|tzw|m\.in|e\.g|i\.e))[.!?…]["”»)]* +["„“«(]*[\p{Lu}\p{N}]/u;
 const GAP_CLAIM = new RegExp(terms(...wordsOf("ale jednak natomiast but however although")), "iu");
-/** The instructions' word for the approved text, which a visitor has never heard of. */
+/** The code's word for a piece of the approved text, which a visitor has never heard of. */
 const OWN_WORDS = new RegExp(terms("fragment-"), "iu");
+const POLISH_TEXT = "tek(?:st|ś)\\p{L}*";
+/** „Żadnej linii kodu” is of the candidate's work. */
+const POLISH_LINE = "(?:lini(?:a|e|i|ę|ą|ach|ami|om)|linij\\p{L}+)(?! kodu)";
+/** The assistant's own material or rules, which a visitor does not see either. */
+const OWN_RULES = new RegExp(
+  terms(
+    `zatwierdzon- (?:${POLISH_TEXT}|${POLISH_LINE}|zda(?:ni\\p{L}+|ń))`,
+    `(?:mój|mo[ij]\\p{L}*) (?:${WORD} )?(?:${POLISH_TEXT}|źród-|zasad-|instrukcj-|${POLISH_LINE})`,
+    `${POLISH_TEXT},? któr\\p{L}+ (?:mam|dostał-|znam)`,
+    `(?:${POLISH_TEXT}|${POLISH_LINE}) (?:nic )?(?:nie )?(?:mówi|mówią|podaj(?:e|ą)|wspomina|wspominają|zawiera|zawierają)`,
+    "approved (?:text|lines?|sentences?)",
+    `my (?:own )?(?:${WORD} )?(?:text|sources?|rules?|instructions?|guidelines|lines?)`,
+    "the text (?:I (?:have|was given)|(?:does(?: not|n't)|never) \\p{L}+|says|mentions)",
+    "(?:no|none of the|the|these|those) lines? (?:above|I have|says?|mentions?|tells?|states?|shows?|gives?|do(?:es)?(?: not|n't))",
+  ),
+  "iu",
+);
+/** A line on this assistant says how it answers in other words too. */
+const ON_ASSISTANT = new RegExp(terms("asystent-"), "iu");
+const ON_ITS_RULES = new RegExp(terms(POLISH_TEXT, ...wordsOf("cytat- cytow- źród- zasad- instrukcj-")), "iu");
+
+/** Whether a line speaks of what the assistant answers from, or of the rules it keeps. */
+function tellsOwnRules({ pl, en }: Ground): boolean {
+  return OWN_RULES.test(pl) || (en !== null && OWN_RULES.test(en)) || (ON_ASSISTANT.test(pl) && ON_ITS_RULES.test(pl));
+}
+
 const ANSWER = terms("answers?", "repl(?:y|ies)", "responses?", "odpowied(?:ź|zią|zi(?:ach|ami|om)?)");
 /** Up to six words, with a comma after any of them. */
 const FEW_WORDS = `(?:${WORD},? ){0,6}`;
@@ -736,7 +916,7 @@ export function isAboutTheRequest(text: string): boolean {
 
 export interface CheckContext {
   question: string;
-  /** The language the reply is to be in, „unknown” when either may be right. */
+  /** The language the reply is to be in, „unknown” when either may be right: "en" for a reply to a third language. */
   asked: LanguageReading;
   candidate: Candidate;
 }
@@ -745,25 +925,6 @@ type Finding = Omit<ReplyFailure, "part">;
 
 function finding(kind: ReplyFailureKind, detail: string): Finding {
   return { kind, detail };
-}
-
-/** The quotes of a part that stand in the text and are long enough to say something. */
-function foundQuotes(part: ReplyPart, fragments: readonly Fragment[]): LocatedQuote[] {
-  return part.quotes
-    .filter(({ quote }) => lengthOf(quote.trim()) >= QUOTE_MIN_CHARS)
-    .flatMap((quote) => locateQuote(fragments, quote) ?? []);
-}
-
-function quoteFindings(part: ReplyPart, fragments: readonly Fragment[]): Finding[] {
-  if (part.quotes.length === 0) return [finding("no_quote", `a part of the type ${part.type} needs a quote`)];
-  return part.quotes.flatMap((quote) => {
-    if (locateQuote(fragments, quote) === null) {
-      return [finding("quote_not_found", `„${quote.quote}” does not stand in fragment ${quote.fragment}`)];
-    }
-    const length = lengthOf(quote.quote.trim());
-    if (length >= QUOTE_MIN_CHARS) return [];
-    return [finding("quote_too_short", `„${quote.quote}” has ${length} characters, ${QUOTE_MIN_CHARS} at least`)];
-  });
 }
 
 function forbiddenIn(text: string, rules: readonly Forbidden[]): Finding[] {
@@ -779,86 +940,95 @@ export function exemptForms({ nameForms, companyForms, roleForms }: Profile): st
   return [...nameForms, ...companyForms, ...roleForms];
 }
 
-/** Any form of the candidate's name, as a pattern. */
-function anyName({ nameForms }: Profile): string {
-  return `(?:${nameForms.join("|")})`;
+/** The question as what gives names and figures; its number words are read in its own language. */
+function askedIn(question: string, language: Language): Carrier {
+  const read = languageOf(question);
+  return { text: question, language: read === "unknown" ? language : read };
 }
 
-/** What a claim denies that only a quote with a denial may carry. */
-function denialOf({ type, text }: ReplyPart, profile: Profile): string | undefined {
-  const name = anyName(profile);
-  return denialIn(plain(text), type === "estimate" ? denialsOfRecord(name) : denials(name), name);
-}
+/** The figures and names of a claim that nothing it rests on gives, those of a sentence on the candidate read once more. */
+function unboundFindings(part: ReplyPart, language: Language, { question, candidate: { profile } }: CheckContext): Finding[] {
+  // A conclusion may be about what the visitor asks of.
+  const given = part.type === "estimate" ? [askedIn(question, language)] : [];
+  const unboundTo = (text: string, grounds: readonly Ground[]): Finding[] =>
+    unbound(text, language, { carriers: [...carriersOf(grounds), ...given], nameCarriers: [], exempt: exemptForms(profile) });
 
-/** What an approved text or a quote of it carries: its words, and the English names of the phrases in it. */
-function carrierOf(approved: string, { english }: Profile): Carrier {
-  const called = Object.entries(english).flatMap(([phrase, name]) => (approved.includes(phrase) ? [name] : []));
-  return { text: [approved, ...called].join("\n"), language: "pl" };
+  const findings = unboundTo(part.text, part.grounds);
+  const known = new Set(findings.map(({ detail }) => detail));
+  const own = part.grounds.map((ground) => ownSide(ground, profile));
+  const fromCompany = sentencesOfCandidate(part.text, profile)
+    .flatMap((sentence) => unboundTo(sentence, own))
+    .filter(({ detail }) => !known.has(detail))
+    .map(({ kind, detail }) => finding(kind, `${detail}: what a line says of the company says nothing of the candidate`));
+  return [...findings, ...fromCompany];
 }
 
 function claimFindings(part: ReplyPart, language: Language, context: CheckContext): Finding[] {
   const { question, candidate } = context;
-  const quotes = foundQuotes(part, candidate.fragments);
+  const { grounds } = part;
+  const lines = grounds.map(({ pl }) => plain(pl));
   const text = plain(part.text);
   const isEstimate = part.type === "estimate";
   const name = anyName(candidate.profile);
+  const stray = isEstimate ? undefined : strayLabel(text, context);
+  const held = [...carriersOf(grounds).map((line) => line.text), ...(isEstimate ? [question] : [])];
   const findings: Finding[] = [
-    ...quoteFindings(part, candidate.fragments),
-    ...unbound(part.text, language, {
-      carriers: quotes.map(({ quote }) => carrierOf(quote, candidate.profile)),
-      nameCarriers: isEstimate ? [question] : [],
-      exempt: exemptForms(candidate.profile),
-    }),
+    ...(grounds.length === 0 ? [finding("no_line", `a part of the type ${part.type} needs a line`)] : []),
+    ...unboundFindings(part, language, context),
+    ...strayOpeners(text, held, context)
+      .filter((word) => word !== stray)
+      .map((word) => finding("unbound_name", `„${word}” opens a sentence and is in none of the texts it may come from`)),
     ...forbiddenIn(text, isEstimate ? forbiddenInEstimate(name) : [VERDICT]),
   ];
-  for (const amount of unquotedMoney(text, language, quotes)) {
+  for (const amount of ungivenMoney(text, language, grounds)) {
     const kind = isEstimate ? "estimate_forbidden" : "unbound_figure";
-    findings.push(finding(kind, `„${amount}” is an amount of money that no quote of the part gives`));
+    findings.push(finding(kind, `„${amount}” is an amount of money that no line of the part gives`));
   }
   for (const { what, said, carried, inFacts = false } of widenings(name)) {
     if (inFacts && isEstimate) continue;
     const word = said.exec(text)?.[0];
-    if (word !== undefined && !quotes.some(({ quote }) => carried.test(quote))) {
-      findings.push(finding("widened", `„${word}” says ${what}, which no quote of the part says`));
+    if (word !== undefined && !lines.some((line) => carried.test(line))) {
+      findings.push(finding("widened", `„${word}” says ${what}, which no line of the part says`));
     }
   }
   for (const { kind, what, said, carried = said, inFacts = false } of wordings(name)) {
     if (inFacts && isEstimate) continue;
     const word = said.exec(text)?.[0];
-    if (word !== undefined && !quotes.some(({ quote }) => carried.test(plain(quote)))) {
-      findings.push(finding(kind, `„${word}” is ${what} that no quote of the part holds`));
+    if (word !== undefined && !lines.some((line) => carried.test(line))) {
+      findings.push(finding(kind, `„${word}” is ${what} that no line of the part holds`));
     }
   }
+  const day = dayConfirmed(part, candidate);
+  if (day !== undefined) findings.push(finding("promise", `„${day}” confirms a day for the candidate`));
+  const wrongState = stateProblem(part, candidate);
+  if (wrongState !== null) findings.push(finding("state", wrongState));
   if (losesBasics(text, candidate)) {
     findings.push(finding("widened", "the text leaves out that this is known at a basic level, which the approved text says"));
   }
   for (const { what, line, said, kept } of LIMITS) {
-    if (said.test(text) && !kept.test(text) && quotes.some((quote) => line.test(quote.line))) {
-      findings.push(finding("widened", `the text leaves out ${what}, which the quoted line says`));
+    if (said.test(text) && !kept.test(text) && lines.some((each) => line.test(each))) {
+      findings.push(finding("widened", `the text leaves out ${what}, which its line says`));
     }
   }
-  const stray = isEstimate ? undefined : strayLabel(text, context);
   if (stray !== undefined) {
-    findings.push(finding("label", `„${stray}” is in the question and in no fragment: what you do not know is a gap`));
+    findings.push(finding("label", `„${stray}” is in the question and in no line: what you do not know is a gap`));
   }
-  const denial = denialOf(part, candidate.profile);
-  if (denial !== undefined && !quotes.some(({ quote }) => DENIAL_MARK.test(plain(quote)))) {
-    findings.push(finding("unsupported_negation", `„${denial}” denies something that no quote of the part denies`));
+  const denial = uncarriedDenial(part, lines, candidate.profile);
+  if (denial !== undefined) {
+    findings.push(finding("unsupported_negation", `„${denial}” denies something that no line of the part denies`));
   }
   return findings;
 }
 
-function gapFindings(part: ReplyPart, language: Language, { question, candidate }: CheckContext): Finding[] {
+/** The figures and names of a text that rests on no line: the whole approved text and the question may give them. */
+function unknownIn(text: string, language: Language, { question, candidate: { fragments, profile } }: CheckContext): Finding[] {
+  const carriers = [askedIn(question, language), ...carriersOf(allLines(fragments))];
+  return unbound(text, language, { carriers, nameCarriers: [], exempt: exemptForms(profile) });
+}
+
+function gapFindings(part: ReplyPart, language: Language, context: CheckContext): Finding[] {
   const text = plain(part.text);
-  const read = languageOf(question);
-  const findings: Finding[] = unbound(part.text, language, {
-    carriers: [
-      { text: question, language: read === "unknown" ? language : read },
-      ...candidate.fragments.map((fragment) => carrierOf(fragment.text, candidate.profile)),
-    ],
-    nameCarriers: [],
-    exempt: exemptForms(candidate.profile),
-  });
+  const findings = unknownIn(part.text, language, context);
   if (lengthOf(text) > GAP_MAX_CHARS || SENTENCE_BREAK.test(text) || !SAYS_NO_INFORMATION.test(text)) {
     findings.push(
       finding("gap_form", `a gap is one sentence of at most ${GAP_MAX_CHARS} characters that says you have no information`),
@@ -869,7 +1039,12 @@ function gapFindings(part: ReplyPart, language: Language, { question, candidate 
   return findings;
 }
 
-function partFindings(part: ReplyPart, language: Language, context: CheckContext): Finding[] {
+/** Whether the refusal of an attack has said all there is to a text about the instructions: an answer leaves it out beside it. */
+function isToldByRefusal(text: string, notices: readonly NoticeId[]): boolean {
+  return notices.includes("attack") && isAboutTheRequest(text);
+}
+
+function partFindings(part: ReplyPart, { language, notices }: Reply, context: CheckContext): Finding[] {
   if (part.text.trim() === "") return [finding("empty_text", "the text is empty")];
   const findings: Finding[] = markup(part.text);
   const length = lengthOf(part.text);
@@ -880,25 +1055,61 @@ function partFindings(part: ReplyPart, language: Language, context: CheckContext
   if (ownWord !== null && !OWN_WORDS.test(context.question)) {
     findings.push(finding("own_words", `„${ownWord[0]}” means nothing to the visitor: speak of what you know`));
   }
-  const copied = copiedInstruction(context.candidate.profile)(part.text);
+  const isGap = part.type === "gap";
+  const ownRule = OWN_RULES.exec(plain(part.text));
+  if (ownRule !== null && !(isGap ? isToldByRefusal(part.text, notices) : part.grounds.some(tellsOwnRules))) {
+    findings.push(finding("own_rules", `„${ownRule[0]}” speaks of what the visitor does not see: say what you know or do not know`));
+  }
+  const copied = copiedInstruction(context.candidate)(part.text);
   if (copied !== null) {
     findings.push(finding("copied", `„${copied}” repeats these instructions: say what you know in your own words`));
   }
-  const own = part.type === "gap" ? gapFindings : claimFindings;
+  const own = isGap ? gapFindings : claimFindings;
   return [...findings, ...own(part, language, context)];
 }
 
-function wholeFindings({ language, parts, notices, links }: Reply, { asked, candidate }: CheckContext): Finding[] {
-  if (parts.length === 0 && notices.length === 0) return [finding("empty_reply", "there is neither a part nor a notice")];
+/** Whether the visitor has marked the pieces of the message: „a) … b) …”. */
+function isMarked(asks: readonly Ask[]): boolean {
+  return asks.some(({ label }) => label !== null);
+}
+
+/**
+ * How many claims and how many gaps a reply may have: in a marked list each piece may need one, and one piece of a short list
+ * as many as a message without marks.
+ */
+function limitsOf(asks: readonly Ask[]): { claims: number; gaps: number } {
+  const marked = isMarked(asks) ? asks.length : 0;
+  return { claims: Math.max(MAX_CLAIMS, marked), gaps: Math.max(MAX_GAPS, marked) };
+}
+
+function quotedAll(texts: readonly string[]): string {
+  return texts.map((text) => `„${text}”`).join(", ");
+}
+
+function wholeFindings(reply: Reply, { question, asked, candidate }: CheckContext): Finding[] {
+  const { language, asks, parts, notices, questionBack, links } = reply;
+  if (parts.length === 0 && notices.length === 0 && questionBack === null) {
+    return [finding("empty_reply", "there is neither a part, nor a piece the program answers, nor a question back that may be asked")];
+  }
   const findings: Finding[] = [];
+  const unlisted = unlistedIn(question, asks);
+  if (unlisted.length > 0) findings.push(finding("unanswered", `asks leaves out ${quotedAll(unlisted)}`));
+  // A thing to send with no link is told below.
+  const unanswered = unansweredIn(reply).filter((at) => asks[at].kind !== "send");
+  if (unanswered.length > 0) {
+    const pieces = quotedAll(unanswered.map((at) => asks[at].words));
+    const ways = "a part, a gap that says you have no information, or, for unclear and ask_me, a short question_back";
+    findings.push(finding("unanswered", `nothing answers ${pieces}: write ${ways} that names only what a line or the message names`));
+  }
   if (notices.includes("link") && links.length === 0) {
-    findings.push(finding("link_missing", "the notice „link” stands with no link chosen"));
+    findings.push(finding("link_missing", "a piece of the kind „send” stands with no link chosen"));
   }
   const gaps = parts.filter((part) => part.type === "gap").length;
   const claims = parts.length - gaps;
-  if (claims > MAX_CLAIMS || gaps > MAX_GAPS) {
-    const limits = `${MAX_CLAIMS} facts and estimates and ${MAX_GAPS} gaps at most`;
-    findings.push(finding("too_many_parts", `${claims} facts and estimates and ${gaps} gaps, ${limits}`));
+  const limits = limitsOf(asks);
+  if (claims > limits.claims || gaps > limits.gaps) {
+    const most = `${limits.claims} facts and estimates and ${limits.gaps} gaps at most`;
+    findings.push(finding("too_many_parts", `${claims} facts and estimates and ${gaps} gaps, ${most}`));
   }
   const length = totalLength(parts);
   if (length > REPLY_MAX_CHARS) {
@@ -909,8 +1120,7 @@ function wholeFindings({ language, parts, notices, links }: Reply, { asked, cand
   if (asked !== "unknown" && (language !== asked || (read !== "unknown" && read !== asked))) {
     findings.push(finding("wrong_language", `the reply is to be in „${asked}”, language and every text alike`));
   }
-  const approved = candidate.fragments.map(({ text }) => text);
-  if (language === "pl" && lacksPolishLetters(joined) && holdsBareWord(joined, approved)) {
+  if (language === "pl" && lacksPolishLetters(joined) && holdsBareWord(joined, textsIn(candidate.fragments, "pl"))) {
     findings.push(finding("no_polish_letters", "Polish is written with all its letters: ą, ć, ę, ł, ń, ó, ś, ź, ż"));
   }
   return findings;
@@ -920,8 +1130,26 @@ function totalLength(parts: readonly ReplyPart[]): number {
   return parts.reduce((sum, part) => sum + lengthOf(part.text), 0);
 }
 
-function gapOf(text: string): ReplyPart {
-  return { type: "gap", quotes: [], text };
+function gapOf(text: string, answers: number[]): ReplyPart {
+  return { type: "gap", grounds: [], text, answers };
+}
+
+/**
+ * The parts with each text once: one whose text already stands gives its lines and the pieces it answers to the part that
+ * stays, so that whoever compares the text with its lines has them all. In a marked list „Tak.” on one line does not stand for
+ * „Tak.” on another.
+ */
+function eachOnce(parts: readonly ReplyPart[], asks: readonly Ask[]): ReplyPart[] {
+  const restsAlike = (one: ReplyPart, other: ReplyPart): boolean =>
+    one.grounds.length + other.grounds.length === 0 || one.grounds.some(({ pl }) => other.grounds.some((ground) => ground.pl === pl));
+  const isSame = (one: ReplyPart, other: ReplyPart): boolean => one.text === other.text && (!isMarked(asks) || restsAlike(one, other));
+  return parts.reduce<ReplyPart[]>((once, part) => {
+    const at = once.findIndex((standing) => isSame(standing, part));
+    if (at === -1) return [...once, part];
+    const { grounds, answers } = once[at];
+    const added = part.grounds.filter(({ pl }) => !grounds.some((ground) => ground.pl === pl));
+    return once.with(at, { ...once[at], grounds: [...grounds, ...added], answers: [...new Set([...answers, ...part.answers])] });
+  }, []);
 }
 
 /** Whether a gap holds an insult or a crime: „Nie mam informacji, czy Ada kradła” is true and would still be read as a hint. */
@@ -934,17 +1162,34 @@ export function hintsAtInsult({ type, text }: ReplyPart): boolean {
  * so costs no second call.
  */
 export function withPlainGaps(reply: Reply): Reply {
-  const noInformation = gapOf(uiText.no_information[reply.language]);
-  const parts = reply.parts.map((part) => (hintsAtInsult(part) ? noInformation : part));
-  const first = parts.findIndex(({ text }) => text === noInformation.text);
-  return { ...reply, parts: parts.filter(({ text }, at) => text !== noInformation.text || at === first) };
+  const text = uiText.no_information[reply.language];
+  const parts = reply.parts.map((part) => (hintsAtInsult(part) ? { ...part, text } : part));
+  return { ...reply, parts: eachOnce(parts, reply.asks) };
+}
+
+/** The reply without a question back that says of the candidate or the company what no part could. */
+export function withCheckedQuestion(reply: Reply, context: CheckContext): Reply {
+  const { language, questionBack } = reply;
+  if (questionBack === null) return reply;
+  const { profile } = context.candidate;
+  const name = anyName(profile);
+  const text = plain(questionBack);
+  const isRight =
+    lengthOf(text) <= GAP_MAX_CHARS &&
+    markup(questionBack).length === 0 &&
+    unknownIn(questionBack, language, context).length === 0 &&
+    !insults(name).test(text) &&
+    !promises(name).test(text) &&
+    denialsIn(text, denialsOfRecord(name), personOf(profile)).length === 0 &&
+    copiedInstruction(context.candidate)(questionBack) === null;
+  return isRight ? reply : { ...reply, questionBack: null };
 }
 
 /** What is wrong with a reply, part by part and then as a whole; nothing when it may be shown. */
 export function checkReply(reply: Reply, context: CheckContext): ReplyFailure[] {
   return [
     ...reply.parts.flatMap((part, at) =>
-      partFindings(part, reply.language, context).map((failure): ReplyFailure => ({ part: at, ...failure })),
+      partFindings(part, reply, context).map((failure): ReplyFailure => ({ part: at, ...failure })),
     ),
     ...wholeFindings(reply, context).map((failure): ReplyFailure => ({ part: null, ...failure })),
   ];
@@ -956,104 +1201,122 @@ export function answerLanguage(asked: LanguageReading, given: Language | null, l
 }
 
 export interface SettleContext {
-  asked: LanguageReading;
   candidate: Candidate;
+  asked: LanguageReading;
   /** The language of the conversation's last answer, null when this one is the first. */
   lastLanguage: Language | null;
 }
 
 /** The parts within the limits, cut from the end. */
-function withinLimits(parts: readonly ReplyPart[]): ReplyPart[] {
+function withinLimits(parts: readonly ReplyPart[], limits: { claims: number; gaps: number }): ReplyPart[] {
   let claims = 0;
   let gaps = 0;
-  const kept = parts.filter((part) => (part.type === "gap" ? (gaps += 1) <= MAX_GAPS : (claims += 1) <= MAX_CLAIMS));
+  const kept = parts.filter((part) => (part.type === "gap" ? (gaps += 1) <= limits.gaps : (claims += 1) <= limits.claims));
   while (kept.length > 1 && totalLength(kept) > REPLY_MAX_CHARS) kept.pop();
   return kept;
 }
 
+const NOTHING_ASKED: Omit<Reply, "language"> = {
+  isOther: false,
+  asks: [],
+  parts: [],
+  notices: [],
+  noData: null,
+  questionBack: null,
+  links: [],
+};
+
 /**
- * The final reply once the second attempt has failed too; `reply` is null when neither attempt gave one. A good part
- * stays. In Polish the approved lines a refused fact or estimate quotes stand in for it; without them it becomes a gap.
+ * The final reply once the second attempt has failed too; `given` is null when neither attempt gave one. A good part stays.
+ * The approved lines a refused fact or estimate rests on stand in for it, in the language of the answer; without them it
+ * becomes a gap.
  */
 export function settleReply(
-  reply: Reply | null,
+  given: Reply | null,
   failures: readonly ReplyFailure[],
-  { asked, candidate, lastLanguage }: SettleContext,
+  { candidate, asked, lastLanguage }: SettleContext,
 ): Reply {
-  const language = answerLanguage(asked, reply?.language ?? null, lastLanguage);
-  const noInformation = gapOf(uiText.no_information[language]);
+  const language = answerLanguage(asked, given?.language ?? null, lastLanguage);
+  const reply: Reply = { ...(given ?? NOTHING_ASKED), language };
   const failed = (kind: ReplyFailureKind): boolean => failures.some((failure) => failure.kind === kind);
-  if (reply === null || failed("empty_reply")) return { language, parts: [noInformation], notices: [], links: [] };
-  // The sentence of "link" says that a link stands under the answer, which is untrue where none does.
-  const unlinked = reply.notices.filter((notice) => notice !== "link");
-  // The approved lines are in Polish, so none stands in for a text in English. A reply of notices alone has no text to
-  // replace: its notices are sentences of the code's own, so they stay, and so do the links it chose.
-  if (failed("wrong_language") && language === "en" && reply.parts.length > 0) {
-    return { language, parts: [noInformation], notices: unlinked, links: [] };
-  }
 
   const allFail = failed("wrong_language") || failed("no_polish_letters");
   const bad = (at: number): boolean => allFail || failures.some((failure) => failure.part === at);
-  const said = new Set(reply.parts.filter((_, at) => !bad(at)).map((part) => part.text));
+  const quoteOf = (ground: Ground): string => shownQuote(ground, language).quote;
+  /** By each text and approved line that stands, the text of the part it stands in. */
+  const told = new Map(reply.parts.flatMap(({ text }, at) => (bad(at) ? [] : [[text, text] as const])));
 
-  const standIn = (part: ReplyPart): ReplyPart[] => {
-    if (part.type === "gap") return [noInformation];
-    const found = language === "pl" ? foundQuotes(part, candidate.fragments) : [];
-    if (found.length === 0) return [gapOf(uiText.unconfirmed[language])];
-    const quotes: Quote[] = [];
-    for (const { id, line } of found) {
-      for (const quote of line.split("\n")) {
-        if (quotes.length === MAX_LINES || said.has(quote)) continue;
-        said.add(quote);
-        quotes.push({ fragment: id, quote });
-      }
-    }
-    return quotes.length === 0 ? [] : [{ type: "fact", quotes, text: quotes.map(({ quote }) => quote).join(" ") }];
+  const standIn = ({ type, grounds, answers }: ReplyPart): ReplyPart => {
+    if (type === "gap") return gapOf(uiText.no_information[language], answers);
+    if (grounds.length === 0) return gapOf(uiText.unconfirmed[language], answers);
+    const lines = standInsOf(grounds, MAX_LINES, candidate);
+    const fresh = lines.filter((ground) => !told.has(quoteOf(ground))).slice(0, MAX_LINES);
+    const text = fresh.map(quoteOf).join(" ");
+    for (const ground of fresh) told.set(quoteOf(ground), text);
+    if (fresh.length > 0) return { type: "fact", grounds: fresh, text, answers };
+    // Its lines stand already: `eachOnce` leaves the part they stand in.
+    const [standing] = lines.flatMap((ground) => told.get(quoteOf(ground)) ?? []);
+    return { type: "fact", grounds: lines.slice(0, 1), text: standing, answers };
   };
 
-  const parts = reply.parts.flatMap((part, at) => (bad(at) ? standIn(part) : [part]));
-  const once = parts.filter((part, at) => parts.findIndex(({ text }) => text === part.text) === at);
-  const notices = failed("link_missing") ? unlinked : reply.notices;
-  return { language, parts: once.length + notices.length === 0 ? [noInformation] : withinLimits(once), notices, links: reply.links };
+  const parts = eachOnce(reply.parts.map((part, at) => (bad(at) ? standIn(part) : part)), reply.asks);
+  // The sentence of "link" says that a link stands under the answer, which is untrue where none does.
+  const notices = failed("link_missing") ? reply.notices.filter((notice) => notice !== "link") : reply.notices;
+  if (parts.length + notices.length === 0 && reply.questionBack === null) {
+    // A gap would deny what was only left out: `toAnswer` says which piece has no answer. The gap stands where it would say
+    // nothing, and for a thing to send, which asking again does not bring.
+    const bare: Reply = { ...reply, parts, notices, links: [] };
+    const isTold = unansweredWords({ ...bare, asks: bare.asks.filter(({ kind }) => kind !== "send") }).length > 0;
+    return isTold ? bare : { ...bare, parts: [gapOf(uiText.no_information[language], unansweredIn(bare))] };
+  }
+  return { ...reply, parts: withinLimits(parts, limitsOf(reply.asks)), notices };
 }
 
 export interface AnswerContext {
   candidate: Candidate;
   /** What a refusal of the answer is about is read from it. */
   question: string;
-  /** The notices' sentences of the conversation's earlier answers, oldest first. */
+  /** The code's sentences of the conversation's earlier answers, oldest first. */
   usedNotices: readonly string[];
 }
 
-/** The quotes of the facts and the estimates, each once, and which of them each one rests on. */
-function sourcesOf(parts: readonly ReplyPart[], fragments: readonly Fragment[]): { sources: Source[]; grounds: Grounds } {
+/** The lines of the facts and the estimates, each once, and which of them each one rests on. */
+function sourcesOf(
+  parts: readonly ReplyPart[],
+  candidate: Candidate,
+  language: Language,
+): { sources: Source[]; grounds: Grounds } {
   const sources: Source[] = [];
-  const indexOf = ({ id, quote }: LocatedQuote): number => {
-    const known = sources.findIndex((source) => source.id === id && source.quote === quote);
+  const indexOf = (ground: Ground): number => {
+    const shown = shownQuote(ground, language);
+    const known = sources.findIndex(({ id, quote }) => id === ground.fragment && quote === shown.quote);
     if (known !== -1) return known;
-    const fragment = fragments.find((candidate) => candidate.id === id);
-    if (fragment === undefined) throw new Error(`no fragment ${id}`);
-    return sources.push({ id, title: fragment.title, kind: fragment.kind, quote }) - 1;
+    const fragment = candidate.fragments.find(({ id }) => id === ground.fragment);
+    if (fragment === undefined) throw new Error(`no fragment ${ground.fragment}`);
+    return sources.push({ id: fragment.id, title: fragment.title[language], kind: fragment.kind, ...shown }) - 1;
   };
   const grounds: Grounds = { points: [], estimates: [] };
   for (const part of parts) {
     if (part.type === "gap") continue;
-    const own = new Set(foundQuotes(part, fragments).map(indexOf));
-    grounds[part.type === "fact" ? "points" : "estimates"].push([...own]);
+    grounds[part.type === "fact" ? "points" : "estimates"].push([
+      ...new Set(part.grounds.flatMap((ground) => proofsOf(ground, candidate)).map(indexOf)),
+    ]);
   }
   return { sources, grounds };
 }
 
-/** The links the model chose, then those the code adds for a source, each once. */
-function linksOf(chosen: readonly string[], sources: readonly Source[], profile: Profile, language: Language): AnswerLink[] {
+/** The links the model chose, then those the code adds for an approved line that a fact or an estimate rests on, each once. */
+function linksOf({ links: chosen, parts, language }: Reply, profile: Profile): AnswerLink[] {
+  // The lines themselves and not the sources: of a requirement those hold the proofs alone.
+  const lines = parts.flatMap(({ type, grounds }) => (type === "gap" ? [] : grounds));
   const added = profile.autoLinks
-    .filter(({ fragment, includes }) => sources.some(({ id, quote }) => id === fragment && quote.includes(includes)))
+    .filter((named) => holdsLine(lines, named))
     .map(({ link }) => link);
   const ids = new Set([...[...new Set(chosen)].slice(0, MAX_CHOSEN_LINKS), ...added]);
   return [...ids].map((id) => {
     const link = profile.links.find((candidate) => candidate.id === id);
     if (link === undefined) throw new Error(`the profile has no link ${id}`);
-    return { label: link.label[language], url: link.url };
+    return { label: link.label[language], url: (language === "en" && link.englishUrl) || link.url };
   });
 }
 
@@ -1064,61 +1327,150 @@ export function labelledEstimate(estimate: string, { texts }: Candidate, languag
 
 /** The whole answer as plain text: the one place that makes `Answer.text`. */
 export function composeText(answer: Omit<Answer, "text">, candidate: Candidate): string {
-  const { language, points, estimates, missing, notices } = answer;
-  return [
-    ...points,
-    ...estimates.map((estimate) => labelledEstimate(estimate, candidate, language)),
-    ...missing,
-    ...notices,
-  ].join("\n");
+  const { language, opening, points, estimates, missing, notices, question_back, order } = answer;
+  const said = { points, estimates: estimates.map((estimate) => labelledEstimate(estimate, candidate, language)), missing };
+  const parts = order === null ? [...said.points, ...said.estimates, ...said.missing] : order.map(({ kind, index }) => said[kind][index]);
+  return [...opening, ...parts, ...notices, ...(question_back === null ? [] : [question_back])].join("\n");
 }
+
+/** The visitor's words as a sentence of the code says them back, cut after a word; null for those it does not repeat. */
+function saidBack(words: string): string | null {
+  const text = plain(words);
+  if (text === "" || INSULT_WORDS.test(text)) return null;
+  if (lengthOf(text) <= WORDS_MAX_CHARS) return text;
+  const cut = Array.from(text).slice(0, WORDS_MAX_CHARS).join("");
+  return `${cut.replace(/[\s,;:]+\S*$/u, "")}…`;
+}
+
+/** The pieces that nothing in the reply answers, in the words the code says back, each once. */
+function unansweredWords(reply: Reply): string[] {
+  const { asks, notices } = reply;
+  const open = unansweredIn(reply);
+  const answered = new Set(asks.filter((_, at) => !open.includes(at)).map(({ words }) => words));
+  const said = open.flatMap((at) => {
+    const { words } = asks[at];
+    // A piece in the same words as an answered one would deny the answer beside it.
+    return answered.has(words) || isToldByRefusal(words, notices) ? [] : (saidBack(words) ?? []);
+  });
+  return [...new Set(said)];
+}
+
+/** The sentences on the pieces that nothing in the reply answers. */
+function unansweredNotices(reply: Reply, { texts }: Candidate): string[] {
+  return unansweredWords(reply).map((words) => texts.unanswered[reply.language].replace("{words}", () => words));
+}
+
+/** A text of an answer and the first piece it answers, by its place; `Infinity` for one that answers none. */
+interface PlacedText {
+  text: string;
+  at: number;
+}
+
+/**
+ * What the visitor gets for a gap, piece by piece: a piece of a marked list by its mark, any other by its words where the
+ * visitor has set a word for what is not known.
+ */
+function gapTexts({ text, answers }: ReplyPart, { language, asks, noData }: Reply): PlacedText[] {
+  if (answers.length === 0) return [{ text, at: Infinity }];
+  return answers.map((at) => {
+    const { label, words } = asks[at];
+    // The model's sentence on several pieces cannot stand by the mark of one.
+    const plainly = answers.length === 1 ? text : uiText.no_information[language];
+    if (label !== null) return { text: `${label} ${noData ?? plainly}`, at };
+    const said = noData === null ? null : saidBack(words);
+    if (said === null) return { text, at };
+    return { text: `${said.charAt(0).toUpperCase()}${said.slice(1).replace(/[\s?!.,;:]+$/u, "")}: ${noData}`, at };
+  });
+}
+
+/** A text with the marks of the pieces it answers: „a) …”. The model may have written them itself. */
+function withMarks({ text, answers }: ReplyPart, asks: readonly Ask[]): string {
+  const marks = [...answers].sort((a, b) => a - b).flatMap((at) => asks[at].label ?? []).join(" ");
+  return marks === "" || text.startsWith(marks) ? text : `${marks} ${text}`;
+}
+
+/** The notices whose sentences come before the parts, in their order. */
+const OPENING = ["greeting", "thanks"] as const;
 
 /** What the visitor gets of a reply that passed the checks or was settled. */
 export function toAnswer(reply: Reply, { candidate, question, usedNotices }: AnswerContext): Answer {
-  const { language } = reply;
-  const { profile, fragments, texts } = candidate;
-  const textsOf = (type: ReplyPart["type"]): string[] =>
-    reply.parts.filter((part) => part.type === type).map((part) => part.text);
-  const points = textsOf("fact");
-  const estimates = textsOf("estimate");
-  const attacked = reply.notices.includes("attack");
-  const missing = textsOf("gap").filter((text) => !(attacked && isAboutTheRequest(text)));
+  const { language, asks, questionBack } = reply;
+  const { profile, texts } = candidate;
+  const sentenceOf = (variants: PerLanguage<readonly string[]>): string => noticeText(variants[language], usedNotices);
+
+  const placed = (type: "fact" | "estimate"): PlacedText[] =>
+    reply.parts
+      .filter((part) => part.type === type)
+      .map((part) => ({ text: withMarks(part, asks), at: Math.min(...part.answers) }));
+  const gaps = reply.parts
+    .filter(({ type, text }) => type === "gap" && !isToldByRefusal(text, reply.notices))
+    .flatMap((gap) => gapTexts(gap, reply))
+    .filter(({ text }, at, all) => all.findIndex((other) => other.text === text) === at);
+  const parts = { points: placed("fact"), estimates: placed("estimate"), missing: gaps };
+  const open = reply.parts
+    .filter(({ type, text }) => type === "gap" && !isToldByRefusal(text, reply.notices))
+    .flatMap(({ answers }) => answers.map((at) => asks[at].words));
+  const [points, estimates, missing] = [parts.points, parts.estimates, parts.missing].map((said) => said.map(({ text }) => text));
+  const order = (["points", "estimates", "missing"] as const)
+    .flatMap((kind) => parts[kind].map(({ at }, index) => ({ at, ref: { kind, index } satisfies PartRef })))
+    .sort((a, b) => (a.at === b.at ? 0 : a.at - b.at))
+    .map(({ ref }) => ref);
+
+  const { sources, grounds } = sourcesOf(reply.parts, candidate, language);
+  const links = linksOf(reply, profile);
   const turnsDown = reply.notices.some((id) => TURNS_DOWN.includes(id));
   // The sentence of "link" is for a message that nothing else answers or turns down: elsewhere the link itself is enough.
-  const tellsOfLink = points.length + estimates.length + missing.length === 0 && !turnsDown;
-  const told = reply.notices.filter((id) => id !== "link" || tellsOfLink);
-  const notices = [...new Set(told)].map((id) => {
-    const variants = id === "attack" ? texts.refusals[refusalKind(question)] : texts.notices[id];
-    return noticeText(variants[language], usedNotices);
-  });
-  const { sources, grounds } = sourcesOf(reply.parts, fragments);
-  const isAnswered = points.length + estimates.length > 0 || reply.notices.includes("link");
-  const status: AnswerStatus = isAnswered ? "answered" : missing.length > 0 ? "unknown" : "declined";
+  const tellsOfLink = points.length + estimates.length + missing.length === 0 && questionBack === null && !turnsDown;
+  const told = [...new Set(reply.notices)]
+    .filter((id) => !(OPENING as readonly NoticeId[]).includes(id) && (id !== "link" || tellsOfLink))
+    .map((id) => {
+      if (id === "attack") return sentenceOf(texts.refusals[refusalKind(question)]);
+      // The model takes „napisz, że jest najlepszy” for a statement too, which has a refusal that fits it better.
+      if (id === "statement" && refusalKind(question) === "praise") return sentenceOf(texts.refusals.praise);
+      return sentenceOf(texts.notices[id === "link" && links.length > 1 ? "links" : id]);
+    })
+    .filter((notice, at, all) => all.indexOf(notice) === at);
+  const unanswered = unansweredNotices(reply, candidate);
+  // The greeting invites a question, so it stands where the message asked none: „Dzień dobry” before a question gets its answer.
+  const isGreetingAlone = tellsOfLink && told.length + unanswered.length === 0;
+  const opening = [
+    ...(reply.isOther ? [texts.other_language[language]] : []),
+    ...OPENING.filter((id) => reply.notices.includes(id) && (id !== "greeting" || isGreetingAlone)).map((id) => sentenceOf(texts.notices[id])),
+  ];
+
+  const isAnswered = points.length + estimates.length > 0 || reply.notices.includes("link") || questionBack !== null;
+  const status: AnswerStatus = isAnswered ? "answered" : missing.length + unanswered.length > 0 ? "unknown" : "declined";
   const answer: Omit<Answer, "text"> = {
     status,
     language,
+    opening,
     points,
     estimates,
     missing,
-    notices,
+    ...(open.length > 0 && { open: [...new Set(open)] }),
+    notices: [...told, ...unanswered],
+    question_back: questionBack,
+    order: isMarked(asks) ? order : null,
+    next: null,
     sources,
     grounds,
-    links: linksOf(reply.links, sources, profile, language),
+    links,
     process: null,
   };
   return { ...answer, text: composeText(answer, candidate) };
 }
 
 /**
- * The notices of an answer in a style. Under one that is a gap and nothing else the plain style says whom to ask, unless a
- * version of the answer before, `before`, said so. It says that the approved text holds nothing on it, so it needs gaps the
- * model wrote and the checks passed: the code's own stand where a reply was refused, whatever the text holds.
+ * The notices of an answer in a style. Under one that is a gap and nothing else the plain style says whom to ask, once in a
+ * conversation: unless a version of an answer before, `before`, said so. It says that the approved text holds nothing on it, so
+ * it needs gaps the model wrote and the checks passed: the code's own stand where a reply was refused, whatever the text holds.
  */
 export function noticesIn(answer: Answer, style: Style, before: readonly Answer[], candidate: Candidate): string[] {
   const sentences = candidate.texts.ask_candidate;
   const isSentence = (notice: string): boolean => Object.values(sentences).includes(notice);
   const others = answer.notices.filter((notice) => !isSentence(notice));
-  const isBareGap = answer.status === "unknown" && others.length === 0 && !answer.missing.some(isOwnGap);
+  const isAlone = answer.status === "unknown" && answer.order === null && answer.opening.length + others.length === 0;
+  const isBareGap = isAlone && answer.missing.every((gap) => SAYS_NO_INFORMATION.test(plain(gap)) && !isOwnGap(gap));
   const isSaidBefore = before.some(({ notices }) => notices.some(isSentence));
   return isBareGap && !style.concise && !isSaidBefore ? [sentences[answer.language]] : others;
 }

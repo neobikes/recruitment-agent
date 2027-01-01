@@ -12,7 +12,8 @@ import {
 import { after } from "next/server.js";
 import { z } from "zod";
 import { authenticateApi } from "../../../lib/auth.ts";
-import { errorResponse } from "../../../lib/errors.ts";
+import { wrongFieldIn } from "../../../lib/body.ts";
+import { errorBody, errorResponse } from "../../../lib/errors.ts";
 import { mannerSchema, runTurn, toAnswerPayload, type TurnOutcome } from "../../../lib/turn.ts";
 import type { AnswerPayload } from "../../../lib/types.ts";
 import { GET as getCard } from "../../.well-known/agent-card.json/route.ts";
@@ -58,13 +59,21 @@ async function turnOn(
   recipient: string,
   conversationId: string | null,
 ): Promise<MessageOutcome> {
-  const fields = mannerSchema.safeParse(metadata ?? {});
+  const sent = metadata ?? {};
+  const fields = mannerSchema.safeParse(sent);
   const texts = parts.flatMap(({ content }) => (content?.$case === "text" ? [content.value] : []));
-  if (!fields.success || texts.length < parts.length) return { ok: false, code: "invalid_request" };
+  if (texts.length < parts.length) {
+    return { ok: false, code: "invalid_request", wrong: { name: "parts", problem: "must hold text alone" } };
+  }
+  if (!fields.success) {
+    const wrong = wrongFieldIn(fields.error, sent);
+    return { ok: false, code: "invalid_request", wrong: wrong && { ...wrong, name: `metadata.${wrong.name}` } };
+  }
   const outcome = await runTurn({
     recipient,
     channel: "a2a",
     message: texts.join("\n"),
+    messageField: "parts",
     conversationId,
     manner: fields.data,
     later: after,
@@ -115,8 +124,7 @@ export async function POST(request: Request): Promise<Response> {
     validateVersion(context.requestedVersion, card, "JSONRPC");
     const answer = await handler.handle(rpc, context);
     if (kept.refusal) {
-      const { code, retryAfterS } = kept.refusal;
-      const data = (await errorResponse(code, { retryAfterS }).json()) as { message: string };
+      const data = errorBody(kept.refusal.code, kept.refusal);
       return failed({ code: REFUSED, message: data.message, data });
     }
     if (!(Symbol.asyncIterator in answer)) return Response.json(answer);

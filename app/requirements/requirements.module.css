@@ -1,0 +1,353 @@
+/* The state, the sentence and its quotes stand in three columns, and under each other in a narrow window. */
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 1rem;
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 1.25rem 1rem 4rem;
+  container: page / inline-size;
+}
+
+.page > :global(.view-top) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  width: 100%;
+}
+
+.page > p {
+  max-width: 48rem;
+}
+
+.source {
+  color: var(--grey);
+}
+
+.source a {
+  color: var(--ink);
+}
+
+.result {
+  width: 100%;
+  padding: 0;
+  border-top: 2.5px solid var(--line);
+  list-style: none;
+}
+
+.result li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: baseline;
+  padding: 0.25rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.result strong::first-letter {
+  text-transform: uppercase;
+}
+
+.result span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.25rem;
+}
+
+.result a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.group {
+  width: 100%;
+  margin-top: 1rem;
+}
+
+.group ol {
+  padding: 0;
+  list-style: none;
+}
+
+.group > h2 {
+  padding-bottom: 0.5rem;
+  border-bottom: 2.5px solid var(--line);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem 1.5rem;
+  width: 100%;
+  padding: 1rem 0;
+  border-bottom: 1px solid var(--line);
+  scroll-margin-top: 0.5rem;
+}
+
+.row h3 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  justify-items: start;
+  gap: 0.5rem 1.5rem;
+  font-size: 1.1875rem;
+  line-height: 1.3;
+}
+
+/* A ground, a frame or neither, never a colour alone; the word always stands there. */
+.state {
+  padding: 0.1rem 0.6rem;
+  border: 1.5px solid transparent;
+  font-size: 1.0625rem;
+}
+
+.yes {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.partly {
+  border-color: var(--line);
+  background: var(--hair);
+}
+
+.no {
+  border-color: var(--line);
+}
+
+.yours {
+  padding-inline: 0;
+}
+
+.says {
+  max-width: 40rem;
+}
+
+/* A question of two lines keeps its distance from the sentence above it; one line keeps its 44 px. */
+.says :global(.small-link) {
+  padding-block: 0.625rem;
+}
+
+.says :global(.icon) {
+  margin-left: 0.25rem;
+  vertical-align: -3px;
+}
+
+.proofs {
+  font-size: 0.96875rem;
+  line-height: 1.35;
+}
+
+.proofs button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.25rem 0.75rem;
+  border: 1.5px solid var(--line);
+  background: none;
+  font-weight: 600;
+  text-align: left;
+}
+
+.proofs button:hover {
+  text-decoration: underline;
+}
+
+.proofs button[aria-expanded="true"] :global(.icon) {
+  rotate: 180deg;
+}
+
+.proofs .wide {
+  display: none;
+}
+
+.proofs ul {
+  padding: 0;
+  list-style: none;
+}
+
+.proofs ul:not(.open) {
+  display: none;
+}
+
+.proofs li {
+  padding: 0.5rem 0;
+}
+
+.proofs li + li {
+  border-top: 1px solid var(--hair);
+}
+
+@container page (width >= 56rem) {
+  .result li {
+    grid-template-columns: 10rem minmax(0, 1fr);
+    gap: 0 1.5rem;
+  }
+
+  /* The second line takes what the quotes ask for, so that the first keeps the height of its words. */
+  .row {
+    grid-template-columns: 10rem minmax(0, 1fr) minmax(0, 24rem);
+    grid-template-rows: auto 1fr;
+  }
+
+  .row h3 {
+    grid-column: 1 / 3;
+    grid-template-columns: 10rem minmax(0, 1fr);
+  }
+
+  .closing h3 span {
+    grid-column: 2;
+  }
+
+  .says {
+    grid-column: 2;
+  }
+
+  /* The quotes stand along the words and the sentence, and take no height from them. */
+  .proofs {
+    display: flex;
+    flex-direction: column;
+    grid-area: 1 / 3 / 3 / 4;
+  }
+
+  .proofs ul,
+  .proofs ul:not(.open) {
+    display: block;
+  }
+
+  .proofs ul:not(.open) > :nth-child(n + 3) {
+    display: none;
+  }
+
+  .proofs li:first-child {
+    padding-top: 0;
+  }
+
+  .proofs button {
+    order: 1;
+    width: auto;
+    align-self: start;
+    gap: 0.25rem;
+    padding: 0;
+    border: 0;
+    text-decoration: underline;
+  }
+
+  .proofs .narrow,
+  .few button {
+    display: none;
+  }
+
+  .proofs .wide {
+    display: inline;
+  }
+}
+
+/* ---------- the career ---------- */
+
+.career > ol > li {
+  border-bottom: 1px solid var(--hair);
+}
+
+.career button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.15rem 1.5rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.5rem 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.career button:hover .what {
+  text-decoration: underline;
+}
+
+.career button[aria-expanded="true"] :global(.icon) {
+  rotate: 180deg;
+}
+
+.what {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+
+.when {
+  color: var(--grey);
+  font-size: 0.9375rem;
+}
+
+.years,
+.bars {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.years {
+  height: 1.5rem;
+  margin-top: 0.75rem;
+  fill: var(--grey);
+  font-size: 0.875rem;
+}
+
+.bars {
+  height: 1.5rem;
+}
+
+.bars line {
+  stroke: var(--hair);
+}
+
+.bars rect {
+  fill: var(--ink);
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.bars .outlined {
+  fill: var(--paper);
+}
+
+.career li ul {
+  max-width: 48rem;
+  padding: 0 0 0.75rem;
+  font-size: 0.96875rem;
+  line-height: 1.35;
+  list-style: none;
+}
+
+.career li ul li {
+  padding: 0.35rem 0;
+}
+
+@container page (width >= 56rem) {
+  .career button {
+    grid-template-columns: 21rem 15rem minmax(0, 1fr);
+    align-items: center;
+  }
+
+  .years {
+    width: calc(100% - 39rem);
+    margin-left: 39rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .yes {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+}

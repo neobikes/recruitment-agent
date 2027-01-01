@@ -113,7 +113,7 @@ button {
   cursor: pointer;
 }
 
-button:disabled {
+button:is(:disabled, [aria-disabled="true"]) {
   cursor: default;
   opacity: 0.55;
 }
@@ -143,7 +143,7 @@ button:disabled {
   outline-offset: -5px;
 }
 
-:is(.filled, .outlined):hover:not(:disabled) {
+:is(.filled, .outlined):hover:not(:disabled, [aria-disabled="true"]) {
   text-decoration: underline;
 }
 
@@ -212,7 +212,7 @@ textarea {
   outline-offset: -3px;
 }
 
-.icon-button:hover,
+.icon-button:hover:where(:not(:disabled)),
 .icon-button.active,
 .icon-button[aria-expanded="true"] {
   background: var(--hair);
@@ -249,6 +249,17 @@ textarea {
   font-size: 0.9375rem;
   overflow-wrap: anywhere;
   pointer-events: none;
+}
+
+/* Of a control in the column: over the chat, so that it never covers the next row. */
+.tip.beside {
+  position-area: right;
+  position-try-fallbacks: bottom, top;
+}
+
+/* One that a mouse opened lets the pointer in. */
+.tip.hovered {
+  pointer-events: auto;
 }
 
 /* A browser that cannot place it beside its anchor shows it over the foot of the page. */
@@ -306,6 +317,11 @@ textarea {
   flex: none;
   width: 17rem;
   border-right: 1.5px solid var(--line);
+}
+
+/* It takes the focus only so that Tab goes on from it when the drawer closes on a screen that has become wide. */
+.screen > .sidebar:focus {
+  outline: none;
 }
 
 .side-top {
@@ -398,7 +414,14 @@ textarea {
   flex-direction: column;
 }
 
+.talks-head {
+  flex: none;
+  display: flex;
+  border-bottom: 1px solid var(--line);
+}
+
 .talks h2 {
+  flex: 1;
   font-size: inherit;
 }
 
@@ -416,7 +439,6 @@ textarea {
   min-height: 44px;
   padding: 0 0.75rem;
   border: 0;
-  border-bottom: 1px solid var(--line);
   background: none;
   text-align: left;
 }
@@ -427,6 +449,26 @@ textarea {
 
 .talks-fold[aria-expanded="false"] .icon {
   rotate: -90deg;
+}
+
+/* The field and the button that closes it, in one frame. */
+.search-field {
+  flex: none;
+  display: flex;
+  margin: 0.5rem 0.5rem 0;
+  border: 1px solid var(--line);
+}
+
+.search-field input {
+  flex: 1;
+  padding-inline: 0.625rem 0;
+  border: 0;
+}
+
+/* The search takes the whole drawer: over the keyboard of a phone there is no room for the rest. */
+.drawer .side-middle:has(.search-field) > :not(.talks),
+.drawer .side-items:has(.search-field) > .side-foot {
+  display: none;
 }
 
 /* It alone scrolls, with its bar at the edge of the column. */
@@ -442,14 +484,25 @@ textarea {
   min-height: 90px;
 }
 
+/* Two rows with the words around a hit, however many are found: the column does not jump while the visitor types. */
+.talks:has(.search-field) ul {
+  min-height: 146px;
+}
+
+.talks li {
+  display: flex;
+  border-bottom: 1px solid var(--hair);
+}
+
 .talks a {
+  flex: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.5rem;
-  min-height: 45px;
-  padding-inline: 0.4375rem 0.75rem;
-  border-bottom: 1px solid var(--hair);
+  gap: 0.125rem 0.5rem;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.25rem 0.75rem 0.25rem 0.4375rem;
   border-left: 5px solid transparent;
   text-decoration: none;
 }
@@ -458,8 +511,13 @@ textarea {
   outline-offset: -3px;
 }
 
-.talks a[href]:hover {
+.talks a[href]:hover :is(.talk-title, .talk-time) {
   text-decoration: underline;
+}
+
+/* The bin, after the link and halfway down a row with a snippet. */
+.talks li .icon-button {
+  align-self: center;
 }
 
 .talks a[aria-disabled] {
@@ -482,6 +540,19 @@ textarea {
   font-size: 0.8125rem;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+
+/* The words around a hit, under the title and the day. */
+.talk-snippet {
+  grid-column: 1 / -1;
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--grey);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .drawer {
@@ -525,6 +596,7 @@ textarea {
 .who :is(h1, h2) {
   font-size: 1.125rem;
   line-height: 1.2;
+  text-wrap: balance;
 }
 
 :is(.top, .drawer) .photo {
@@ -647,27 +719,55 @@ textarea {
 }
 
 .hello {
-  max-width: 17em;
+  max-width: 18em;
   font-size: 1.625rem;
   line-height: 1.15;
+  text-wrap: balance;
 }
 
 /* Who reads the conversation: small, and read before the first question. */
-.who-reads {
+.who-reads,
+.invitation {
   color: var(--grey);
   font-size: 0.9375rem;
 }
 
-.who-reads a {
+:is(.who-reads, .invitation) a {
   position: relative;
   color: var(--ink);
 }
 
+/* A box of its own: on a phone it has two lines, and all of both is pressed on 44 px. */
+.invitation a {
+  display: inline-block;
+}
+
 /* Pressed on 44 px, though a line of text. */
-.who-reads a::after {
+:is(.who-reads, .invitation) a::after {
   content: "";
   position: absolute;
   inset: -12px -0.5rem;
+}
+
+/* The note that came over from another conversation: its whole text stands in the tooltip of the pin. */
+.mind-still-on {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 35rem;
+}
+
+.mind-still-on p {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.mind-still-on button {
+  flex: none;
 }
 
 /* The ready questions: a line over the first and under each. */
@@ -702,6 +802,9 @@ textarea {
   row-gap: 0.75rem;
   padding: 1rem var(--side);
   border-top: 1.5px solid var(--line);
+  /* Nothing of the turn above stays in view, not a part of a pixel: the browser would hold that one in its place, and not
+     this, when the one above grows. */
+  scroll-margin-top: -1px;
 }
 
 .turn:last-child {
@@ -780,6 +883,11 @@ textarea {
   background-color: color-mix(in srgb, var(--red) 20%, transparent);
 }
 
+/* The words of a search, in the conversation it opened. */
+::highlight(found) {
+  background-color: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+
 /* The direct answer. */
 .facts > :first-child {
   font-size: 1.1875rem;
@@ -806,7 +914,7 @@ textarea {
   text-transform: uppercase;
 }
 
-/* The number of a quote. The first of a part keeps to the word before it. */
+/* The number of a quote. In an answer the first keep to the word before them, and the rest to each other. */
 .number {
   display: inline-grid;
   place-items: center;
@@ -870,6 +978,66 @@ textarea {
 .listen .icon-button {
   margin-left: -1px;
   border: 1px solid var(--line);
+}
+
+/* The days offered for a talk, and the mail that proposes one. */
+.talk-offer {
+  container-type: inline-size;
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 0.625rem;
+  max-width: 33rem;
+  margin-top: 0.75rem;
+  padding: 0.75rem 0.875rem;
+  border: 1.5px solid var(--line);
+}
+
+.talk-days {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.talk-days label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.talk-days label:hover {
+  text-decoration: underline;
+}
+
+.talk-days label:has(:checked) {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.talk-days label:has(:focus-visible) {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* Keeps its line while it is empty, as `.rating-status` does. */
+.talk-status {
+  min-height: 1.5em;
+  margin-block: -0.375rem;
+  color: var(--grey);
+  font-size: 0.9375rem;
+}
+
+.talk-mail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
 }
 
 /* Keeps its line while it is empty, so that what it says moves nothing under it; the button makes it higher. */
@@ -971,10 +1139,54 @@ textarea {
   outline-offset: -3px;
 }
 
+/* The clamp works only on the box of `.cut`; it stands here for the script, which counts the lines of a whole quote by it. */
+.quotes .said {
+  display: block;
+  -webkit-line-clamp: 4;
+}
+
+/* A long quote until its whole is asked for. */
+.quotes .cut {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+}
+
 .quote-title {
   margin-top: 0.15rem;
   color: var(--grey);
   font-size: 0.875rem;
+}
+
+/* A quote that is a translation: a press shows the approved Polish line under it. */
+.translated summary {
+  display: block;
+  padding: 0 0 0.25rem;
+  cursor: pointer;
+}
+
+.translated summary::-webkit-details-marker {
+  display: none;
+}
+
+.translated .aside {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-top: 0.15rem;
+  font-size: 0.875rem;
+}
+
+.translated[open] .aside .icon {
+  rotate: 180deg;
+}
+
+.translated summary:hover .aside {
+  text-decoration: underline;
+}
+
+.translated > p {
+  margin-top: 0.35rem;
 }
 
 /* Folded under the answer. */
@@ -1106,10 +1318,21 @@ textarea {
   }
 }
 
+/* The width of the offer itself. */
+@container (width >= 480px) {
+  .talk-days {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
 /* The width of the answer's own cell. */
-@container (width >= 720px) {
+@container (width >= 600px) {
   .compared {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .compared .facts > :first-child {
+    font-size: 1.1875rem;
   }
 
   .compared > .shared {
@@ -1122,7 +1345,7 @@ textarea {
 /* The space that the greeting leaves. The snow comes into it softly at the top. */
 .winter {
   position: relative;
-  container: winter / size;
+  container: winter / inline-size;
   flex: 1 1 0;
   min-height: 0;
   overflow: hidden;
@@ -1190,7 +1413,7 @@ textarea {
   }
 }
 
-/* A small space holds a few flakes, and a very low one none. */
+/* A small space holds a few flakes; a very low one gets none (`components/winter.tsx`). */
 @container winter (width < 640px) {
   .snow-middle,
   .snow-far {
@@ -1198,12 +1421,6 @@ textarea {
   }
 
   .snow-near > :nth-child(3n) {
-    display: none;
-  }
-}
-
-@container winter (height < 88px) {
-  .snow {
     display: none;
   }
 }
@@ -1235,7 +1452,7 @@ textarea {
   border-top: 2.5px solid var(--line);
 }
 
-.composer > :not(form, .visually-hidden) {
+.composer > :not(.ask, .visually-hidden) {
   margin: 0.75rem var(--side);
 }
 
@@ -1317,17 +1534,23 @@ textarea {
   margin-right: 0.5rem;
 }
 
-.composer form:not([hidden]) {
+.ask:not([hidden]) {
   flex: none;
   display: flex;
 }
 
-.composer > * + form {
+.composer > * + .ask {
   border-top: 1px solid var(--line);
 }
 
-.composer > .visually-hidden:first-child + form {
+.composer > .visually-hidden:first-child + .ask {
   border-top: 0;
+}
+
+.length {
+  color: var(--grey);
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
 }
 
 /* The box of the question, a cell: the icons, the text and the microphone. Once the text no longer fits beside the icons,
@@ -1366,6 +1589,13 @@ textarea {
   font-size: 1.125rem;
   resize: none;
   field-sizing: content;
+}
+
+/* Such a browser gives the field a width of its own, which would put the icons under an empty field. */
+@supports not (field-sizing: content) {
+  .field textarea {
+    flex: 1 1 0;
+  }
 }
 
 .icons-under .field-icons {
@@ -1503,6 +1733,11 @@ textarea {
 
 /* A phone held sideways is lower than the foot and an answer together: there the whole page scrolls. */
 @media (height < 480px) {
+  /* Nor does it scroll under an open dialog. */
+  html:has(dialog[open]) {
+    overflow: hidden;
+  }
+
   .screen {
     height: auto;
     min-height: 100dvh;
@@ -1541,6 +1776,7 @@ textarea {
   .icon-button:is([aria-pressed="true"], [aria-checked="true"], .on),
   .sidebar :is(.side-pair, .language-switch) > [aria-pressed="true"],
   .view-top .language-switch > [aria-pressed="true"],
+  .talk-days label:has(:checked),
   .send {
     forced-color-adjust: none;
     background-color: Highlight;
@@ -1551,7 +1787,8 @@ textarea {
     border: 1px solid;
   }
 
-  ::highlight(reading) {
+  ::highlight(reading),
+  ::highlight(found) {
     background-color: Highlight;
     color: HighlightText;
   }
@@ -1590,6 +1827,13 @@ textarea {
   padding: 1.25rem;
 }
 
+/* The two answers to a question. */
+.dialog-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
 .dialog ul {
   display: grid;
   gap: 0.4rem;
@@ -1613,8 +1857,28 @@ textarea {
   display: block;
 }
 
+/* The quotes of one fragment, under its title. */
+.note-part ul ul {
+  padding-left: 0;
+  list-style: none;
+}
+
 .note-empty {
   color: var(--grey);
+}
+
+/* A block of code and, at the right over it, the button that copies it. */
+.copy-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.copy-block .copy-row {
+  justify-content: flex-end;
+}
+
+.copy-block .outlined {
+  border-bottom: 0;
 }
 
 .copy-row {

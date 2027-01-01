@@ -1,24 +1,26 @@
 import type { Metadata } from "next";
 import { Fragment, type ReactNode } from "react";
+import { docs } from "../../candidate/docs.ts";
 import { candidate } from "../../candidate/index.ts";
 import { ArrowLink } from "../../components/arrow-link.tsx";
+import { CopyBlock } from "../../components/copy-block.tsx";
+import { LanguageSwitch } from "../../components/language-switch.tsx";
 import { NewTabLink } from "../../components/new-tab-link.tsx";
+import { screenLanguage } from "../../components/screen-language.ts";
 import { type AgentErrorCode, ERRORS } from "../../lib/errors.ts";
-import { LINK_DAY_CAP_MICRO_USD } from "../../lib/keys.ts";
-import { CONVERSATION_MAX_TURNS, DAY_LIMIT, MESSAGE_MAX_CHARS, MIND_MAX_CHARS, MINUTE_LIMIT } from "../../lib/limits.ts";
+import { groundOf } from "../../lib/lines.ts";
 import { checkReply, toAnswer } from "../../lib/reply.ts";
 import { toAnswerPayload } from "../../lib/turn.ts";
-import type { Answer, AnswerPayload, ChatRequest, Reply } from "../../lib/types.ts";
+import type { Answer, AnswerPayload, ChatRequest, Language, PerLanguage, Reply } from "../../lib/types.ts";
 import { accessCommands, TOKEN_PLACE, uiText } from "../../lib/ui-text.ts";
 import styles from "./docs.module.css";
+import { A2A_URL, MCP_URL, pageTexts, type SectionId, SECTIONS } from "./texts.ts";
 
-// The public instruction and the data notice, in Polish. It holds no token. Each answer shown here is made by the code
-// that makes the real ones, when the module loads: an example the code would refuse stops the build.
+// The public instruction and the data notice. It holds no token. Each answer shown here is made by the code that makes the
+// real ones, when the module loads: an example the code would refuse stops the build.
 
 const { profile, texts } = candidate;
 const { siteUrl, slug, email } = profile;
-
-export const metadata: Metadata = { title: texts.docs_title };
 
 const CONVERSATION_ID = "c_…";
 
@@ -27,151 +29,123 @@ function payloadOf(answer: Answer): AnswerPayload {
 }
 
 /** The sentence of the door without the heading it begins with, as an answer's `missing` holds it. */
-function gapOf(sentence: string): string {
-  const heading = `${uiText.missing_heading.pl}: `;
+function gapOf(sentence: string, language: Language): string {
+  const heading = `${uiText.missing_heading[language]}: `;
   if (!sentence.startsWith(heading)) throw new Error("the door's example does not name what is missing");
   const gap = sentence.slice(heading.length);
   return gap.charAt(0).toUpperCase() + gap.slice(1);
 }
 
-const example = texts.door_example.pl;
-const reply: Reply = {
-  language: "pl",
-  parts: [
-    { type: "fact", quotes: [texts.docs_example.source], text: example.answer },
-    { type: "gap", quotes: [], text: gapOf(example.missing) },
-  ],
-  notices: [],
-  links: [],
-};
-const failures = checkReply(reply, { question: example.question, asked: "pl", candidate });
-if (failures.length > 0) throw new Error(`the checks refuse the example: ${JSON.stringify(failures)}`);
-const answered = payloadOf(toAnswer(reply, { candidate, question: example.question, usedNotices: [] }));
-const estimate = {
-  estimate: { label: texts.estimate_label.pl, text: texts.docs_example.estimate },
-} satisfies Pick<AnswerPayload, "estimate">;
+function exampleIn(language: Language): AnswerPayload {
+  const { question, answer, missing } = texts.door_example[language];
+  const ground = groundOf(candidate.fragments, docs.example.line);
+  if (ground === undefined) throw new Error(`no line ${docs.example.line}`);
+  const reply: Reply = {
+    language,
+    parts: [
+      { type: "fact", grounds: [ground], text: answer, answers: [0] },
+      { type: "gap", grounds: [], text: gapOf(missing, language), answers: [0] },
+    ],
+    asks: [{ words: question, kind: "plain", label: null }],
+    isOther: false,
+    notices: [],
+    noData: null,
+    questionBack: null,
+    links: [],
+  };
+  const failures = checkReply(reply, { question, asked: language, candidate });
+  if (failures.length > 0) throw new Error(`the checks refuse the example: ${JSON.stringify(failures)}`);
+  return payloadOf(toAnswer(reply, { candidate, question, usedNotices: [] }));
+}
+const EXAMPLES: PerLanguage<AnswerPayload> = { pl: exampleIn("pl"), en: exampleIn("en") };
 
-const inManner = {
-  message: example.question,
-  concise: true,
-  mind: "jestem CTO, mów technicznie",
-} satisfies ChatRequest;
-const repeated = { concise: true, mind: true } satisfies Pick<AnswerPayload, "concise" | "mind">;
-
-const commands = accessCommands(profile, example.question);
-const mcpUrl = `${siteUrl}/api/mcp`;
-const authorization = { Authorization: `Bearer ${TOKEN_PLACE}` };
-const tokenVariable = `${slug.toUpperCase().replaceAll("-", "_")}_TOKEN`;
-
-const TOKEN_CURL = `curl -X POST ${siteUrl}/api/token \\
-  -H "Content-Type: application/json" \\
-  -d '{"code":"<to, co stoi po # w linku do czatu>"}'`;
-
-const TOOLS_CURL = `curl -sS ${mcpUrl} \\
-  -H "${commands.header}" \\
-  -H "Content-Type: application/json" \\
-  -H "Accept: application/json, text/event-stream" \\
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`;
-
-const cardPath = "/.well-known/agent-card.json";
-const a2aUrl = `${siteUrl}/api/a2a`;
-const a2aMessage = { messageId: "1", role: "ROLE_USER", parts: [{ text: example.question }] };
-
-const A2A_CURL = `curl -sS ${a2aUrl} \\
-  -H "${commands.header}" \\
-  -H "Content-Type: application/json" \\
-  -H "A2A-Version: 1.0" \\
-  -d '${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "SendMessage", params: { message: a2aMessage } })}'`;
-
-const A2A_CLIENT = `a2a send -a ${siteUrl} --auth "${authorization.Authorization}" "${example.question}"`;
-
-const CLIENTS: readonly { name: string; config: string }[] = [
-  { name: "Claude Code", config: commands.claudeCode },
-  {
-    name: "Codex",
-    config: `# ~/.codex/config.toml\n[mcp_servers.${slug}]\nurl = "${mcpUrl}"\nbearer_token_env_var = "${tokenVariable}"`,
-  },
-  {
-    name: "Cursor",
-    config: `// mcp.json\n${json({ mcpServers: { [slug]: { url: mcpUrl, headers: authorization } } })}`,
-  },
-  {
-    name: "Antigravity",
-    config: `// mcp_config.json\n${json({ mcpServers: { [slug]: { serverUrl: mcpUrl, headers: authorization } } })}`,
-  },
-  {
-    name: "Grok Build",
-    config: `# ~/.grok/config.toml\n[mcp_servers.${slug}]\nurl = "${mcpUrl}"\nheaders = { "Authorization" = "${authorization.Authorization}" }`,
-  },
-];
-
-const FIELDS: Record<keyof AnswerPayload, string> = {
-  status:
-    "answered: choć jedna część pytania ma odpowiedź albo to, o co pytano, jest w links; unknown: tekst nie odpowiada na żadną; declined: samo stałe zdanie, które niczego z pytania nie daje, na przykład powitanie, odmowa albo temat na rozmowę z kandydatem.",
-  text: "Cała odpowiedź zwykłym tekstem.",
-  sources: "Dosłowne cytaty z zatwierdzonego tekstu, na których stoi odpowiedź: numer części, jej tytuł i cytat.",
-  conversation_id: "Wyślij je z następną wiadomością, żeby kontynuować rozmowę.",
-  language: "Język odpowiedzi: pl albo en.",
-  missing: "Części pytania, na które tekst nie odpowiada. Pusta lista, gdy takich nie ma.",
-  estimate: "Szacunek asystenta z podpisem, czyj jest, albo null. Pokazuj go razem z podpisem label.",
-  links: "Strony, które należą do odpowiedzi: label i url.",
-  ai_generated: "Zawsze true: odpowiedź napisał program AI.",
-  concise: "Tylko gdy było w wiadomości: ta sama wartość.",
-  mind: "Tylko gdy było w wiadomości: true, gdy asystent dostał notatkę, false, gdy była pusta.",
-};
+const REPEATED = { concise: true, mind: true } satisfies Pick<AnswerPayload, "concise" | "mind">;
 const NEW_FIELDS: readonly (keyof AnswerPayload)[] = [
   "missing",
   "estimate",
   "links",
+  "talk",
   "ai_generated",
+  "suggestions",
   "concise",
   "mind",
 ];
 
-const linkDayCap = `${(LINK_DAY_CAP_MICRO_USD / 1_000_000).toLocaleString("pl-PL", { minimumFractionDigits: 2 })} USD`;
-
-const MEANINGS: Record<AgentErrorCode, string> = {
-  invalid_request: "Treść żądania nie jest poprawnym JSON-em, brakuje w niej wymaganego pola albo pole ma zły typ.",
-  missing_credential: "Brak nagłówka Authorization.",
-  invalid_credential: "Token jest niepoprawny.",
-  expired_credential: "Token wygasł.",
-  revoked_credential: "Dostęp został odwołany.",
-  origin_not_allowed: "Żądanie wysłała przeglądarka z obcej strony.",
-  conversation_not_found: "Nie ma takiej rozmowy albo nie należy do tego tokenu.",
-  conversation_busy: "Trwa odpowiedź na poprzednie pytanie tej rozmowy.",
-  message_too_long: `Wiadomość ma więcej niż ${MESSAGE_MAX_CHARS} znaków.`,
-  mind_too_long: `Notatka w mind ma więcej niż ${MIND_MAX_CHARS} znaków.`,
-  conversation_limit: `Rozmowa ma już ${CONVERSATION_MAX_TURNS} pytań; zacznij nową, bez conversation_id.`,
-  rate_limited: `Więcej niż ${MINUTE_LIMIT} pytań w minutę; poczekaj retry_after sekund.`,
-  quota_exhausted: `Wyczerpany dzienny limit linku: ${DAY_LIMIT} pytań albo ${linkDayCap} na model; wraca za retry_after sekund.`,
-  upstream_error: "Model nie dał odpowiedzi; spróbuj ponownie.",
-  agent_paused: "Asystent jest wstrzymany albo wyczerpał miesięczny budżet.",
-  service_unavailable: "Usługa jest chwilowo niedostępna.",
-};
+const authorization = { Authorization: `Bearer ${TOKEN_PLACE}` };
+const tokenVariable = `${slug.toUpperCase().replaceAll("-", "_")}_TOKEN`;
 
 function json(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
-function Code({ children }: { children: string }) {
-  return (
-    <pre className={styles.code}>
-      <code>{children}</code>
-    </pre>
-  );
+function tokenCurl(codePlace: string): string {
+  return `curl -X POST ${siteUrl}/api/token \\
+  -H "Content-Type: application/json" \\
+  -d '{"code":"${codePlace}"}'`;
 }
 
-/** A line of the facts or of the notice: `[label](url)` becomes a link, and so does the candidate's address. */
-function Line({ children }: { children: string }): ReactNode {
-  return children.split(/(\[[^\]]+\]\([^)]+\))/).map((piece, index) => {
-    const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(piece);
-    if (link !== null) {
+const HEADER = `Authorization: ${authorization.Authorization}`;
+const TOOLS_CURL = `curl -sS ${MCP_URL} \\
+  -H "${HEADER}" \\
+  -H "Content-Type: application/json" \\
+  -H "Accept: application/json, text/event-stream" \\
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`;
+
+function a2aCurl(question: string): string {
+  const message = { messageId: "1", role: "ROLE_USER", parts: [{ text: question }] };
+  return `curl -sS ${A2A_URL} \\
+  -H "${HEADER}" \\
+  -H "Content-Type: application/json" \\
+  -H "A2A-Version: 1.0" \\
+  -d '${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "SendMessage", params: { message } })}'`;
+}
+
+/** `file` is where the client reads `config`; of Claude Code it is a command. */
+const CLIENTS: readonly { name: string; file: string | null; config: string }[] = [
+  { name: "Claude Code", file: null, config: accessCommands(profile, "").claudeCode },
+  {
+    name: "Codex",
+    file: "~/.codex/config.toml",
+    config: `[mcp_servers.${slug}]\nurl = "${MCP_URL}"\nbearer_token_env_var = "${tokenVariable}"`,
+  },
+  {
+    name: "Cursor",
+    file: "mcp.json",
+    config: json({ mcpServers: { [slug]: { url: MCP_URL, headers: authorization } } }),
+  },
+  {
+    name: "Antigravity",
+    file: "mcp_config.json",
+    config: json({ mcpServers: { [slug]: { serverUrl: MCP_URL, headers: authorization } } }),
+  },
+  {
+    name: "Grok Build",
+    file: "~/.grok/config.toml",
+    config: `[mcp_servers.${slug}]\nurl = "${MCP_URL}"\nheaders = { "Authorization" = "${authorization.Authorization}" }`,
+  },
+];
+
+const MARKS = /(\[[^\]]+\]\([^)]+\)|`[^`]+`)/;
+
+/** A line of a text: `[label](url)` becomes a link, what stands between two ` is code, and the candidate's address a link too. */
+function Line({ language, children }: { language: Language; children: string }): ReactNode {
+  return children.split(MARKS).map((piece, index) => {
+    const [, label, url] = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(piece) ?? [];
+    if (url?.startsWith("/")) {
       return (
-        <NewTabLink key={index} href={link[2]} language="pl">
-          {link[1]}
+        <a key={index} href={url}>
+          {label}
+        </a>
+      );
+    }
+    if (url !== undefined) {
+      return (
+        <NewTabLink key={index} href={url} language={language}>
+          {label}
         </NewTabLink>
       );
     }
+    if (piece.startsWith("`")) return <code key={index}>{piece.slice(1, -1)}</code>;
     return piece.split(email).map((text, at) => (
       <Fragment key={`${index}-${at}`}>
         {at === 0 ? null : <a href={`mailto:${email}`}>{email}</a>}
@@ -181,120 +155,120 @@ function Line({ children }: { children: string }): ReactNode {
   });
 }
 
-/** The sections by their ids, in their order: `#dane` is the address other pages link to. */
-const HEADINGS = {
-  dzialanie: "Jak działa i ile kosztuje",
-  dostep: "Dostęp",
-  rest: "REST",
-  styl: "concise i mind",
-  mcp: "MCP",
-  a2a: "A2A",
-  limity: "Limity",
-  bledy: "Błędy",
-  dane: "Informacja o danych",
-  sprzeciw: "Prawo sprzeciwu",
-} as const;
+interface InLanguage {
+  language: Language;
+}
 
-function Section({ id, children }: { id: keyof typeof HEADINGS; children: ReactNode }) {
+function Lines({ language, lines }: InLanguage & { lines: readonly string[] }) {
+  return (
+    <ul>
+      {lines.map((line) => (
+        <li key={line}>
+          <Line language={language}>{line}</Line>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Paragraph({ language, children }: InLanguage & { children: string }) {
+  return (
+    <p>
+      <Line language={language}>{children}</Line>
+    </p>
+  );
+}
+
+function Code({ language, name, children }: InLanguage & { name: string; children: string }) {
+  return <CopyBlock className={styles.code} language={language} name={name} text={children} />;
+}
+
+function Section({ id, language, children }: InLanguage & { id: SectionId; children: ReactNode }) {
   return (
     <section id={id} className={styles.section}>
-      <h2>{HEADINGS[id]}</h2>
+      <h2>{pageTexts[language].headings[id]}</h2>
       {children}
     </section>
   );
 }
 
-function Contents() {
+function Contents({ language }: InLanguage) {
+  const { contents, headings } = pageTexts[language];
   return (
-    <nav className={styles.contents} aria-label="Spis treści">
-      {Object.entries(HEADINGS).map(([id, heading]) => (
+    <nav className={styles.contents} aria-label={contents}>
+      {SECTIONS.filter((id) => id !== "wyniki" || docs.results !== null).map((id) => (
         <a key={id} href={`#${id}`}>
-          {heading}
+          {headings[id]}
         </a>
       ))}
     </nav>
   );
 }
 
-function Facts() {
+function Results({ language }: InLanguage) {
+  if (docs.results === null) return null;
+  const { measured, faults } = docs.results;
   return (
-    <Section id="dzialanie">
-      <ul>
-        {texts.docs_facts.map((line) => (
-          <li key={line}>
-            <Line>{line}</Line>
-          </li>
+    <Section id="wyniki" language={language}>
+      {measured[language].map((line) => (
+        <Paragraph key={line} language={language}>
+          {line}
+        </Paragraph>
+      ))}
+      <h3>{pageTexts[language].faults}</h3>
+      <ol>
+        {faults[language].map((fault) => (
+          <li key={fault}>{fault}</li>
         ))}
-      </ul>
+      </ol>
     </Section>
   );
 }
 
-function Access() {
+function Access({ language }: InLanguage) {
+  const { access, access_by_code, code_place, access_states, access_header, headings } = pageTexts[language];
   return (
-    <Section id="dostep">
-      <ul>
-        <li>
-          Czat w przeglądarce: otwórz link z maila albo wklej token na <a href="/">{siteUrl}</a>.
-        </li>
-        <li>
-          Token dla programu: po wejściu z linku pokaże go strona <a href="/agent">{uiText.for_agent.pl}</a>.
-        </li>
-        <li>Program, który ma sam link, dostanie token bez przeglądarki:</li>
-      </ul>
-      <Code>{TOKEN_CURL}</Code>
-      <p>
-        Odpowiedź ma <code>state</code>: <code>revealed</code> z tokenem w <code>agent_token</code>, <code>used_up</code>{" "}
-        albo <code>expired</code>. Każde wydanie tokenu zużywa jedno z pokazań linku, a <code>remaining</code> mówi, ile
-        ich zostało.
-      </p>
-      <p>
-        Token wysyłasz w nagłówku <code>{commands.header}</code>. Na tej stronie nie ma żadnego tokenu.
-      </p>
+    <Section id="dostep" language={language}>
+      <Lines language={language} lines={[...access, access_by_code]} />
+      <Code language={language} name={headings.dostep}>{tokenCurl(code_place)}</Code>
+      <Paragraph language={language}>{access_states}</Paragraph>
+      <Paragraph language={language}>{access_header}</Paragraph>
     </Section>
   );
 }
 
-function Rest() {
+function Rest({ language }: InLanguage) {
+  const page = pageTexts[language];
+  const estimate = {
+    estimate: { label: texts.estimate_label[language], text: docs.example.estimate[language] },
+  } satisfies Pick<AnswerPayload, "estimate">;
   return (
-    <Section id="rest">
-      <p>
-        <code>POST {siteUrl}/api/chat</code>, pełny opis: <a href="/openapi.json">/openapi.json</a>.
-      </p>
-      <Code>{commands.curl}</Code>
-      <h3>Odpowiedź na część pytania</h3>
-      <p>
-        Część, na którą zatwierdzony tekst nie odpowiada, stoi osobno w <code>missing</code>.
-      </p>
-      <Code>{json(answered)}</Code>
-      <h3>Szacunek</h3>
-      <p>
-        Zapytany o pracę, asystent może oszacować. Szacunek stoi w tej samej odpowiedzi, w osobnym polu i z podpisem, a
-        cytaty, na których się opiera, są w <code>sources</code>.
-      </p>
-      <Code>{json(estimate)}</Code>
-      <h3>Pola odpowiedzi</h3>
+    <Section id="rest" language={language}>
+      <Paragraph language={language}>{page.rest}</Paragraph>
+      <Code language={language} name={page.headings.rest}>
+        {accessCommands(profile, texts.door_example[language].question).curl}
+      </Code>
+      <h3>{page.part_heading}</h3>
+      <Paragraph language={language}>{page.part}</Paragraph>
+      <Code language={language} name={page.part_heading}>{json(EXAMPLES[language])}</Code>
+      <h3>{page.estimate_heading}</h3>
+      <Paragraph language={language}>{page.estimate}</Paragraph>
+      <Code language={language} name={page.estimate_heading}>{json(estimate)}</Code>
+      <h3>{page.fields_heading}</h3>
       {texts.earlier_version === null ? null : (
-        <p>
-          Nowe względem poprzedniej wersji:{" "}
-          {NEW_FIELDS.map((field, index) => (
-            <Fragment key={field}>
-              {index === 0 ? null : ", "}
-              <code>{field}</code>
-            </Fragment>
-          ))}
-          . Pozostałe nazywają się tak samo jak w niej.
-        </p>
+        <Paragraph language={language}>
+          {page.new_fields.replace("{fields}", NEW_FIELDS.map((field) => `\`${field}\``).join(", "))}
+        </Paragraph>
       )}
       <table className={styles.table}>
         <thead>
           <tr>
-            <th scope="col">Pole</th>
-            <th scope="col">Znaczenie</th>
+            <th scope="col">{page.field}</th>
+            <th scope="col">{page.meaning}</th>
           </tr>
         </thead>
         <tbody>
-          {Object.entries(FIELDS).map(([field, meaning]) => (
+          {Object.entries(page.fields).map(([field, meaning]) => (
             <tr key={field}>
               <th scope="row">
                 <code>{field}</code>
@@ -308,113 +282,80 @@ function Rest() {
   );
 }
 
-function StyleAndMind() {
+function Manner({ language }: InLanguage) {
+  const page = pageTexts[language];
+  const inManner = {
+    message: texts.door_example[language].question,
+    concise: true,
+    mind: page.manner_example,
+  } satisfies ChatRequest;
   return (
-    <Section id="styl">
-      <p>
-        Dwa pola wiadomości, oba opcjonalne. Zmieniają formę odpowiedzi. Każdy fakt dalej ma cytat z zatwierdzonego
-        tekstu, a kod sprawdza go tak samo.
-      </p>
-      <ul>
-        <li>
-          <code>concise</code>, na ekranie „Zwięźle”: <code>true</code> daje krótszą odpowiedź;
-        </li>
-        <li>
-          <code>mind</code>, na ekranie „Na uwadze”: notatka, co asystent ma mieć na uwadze, do {MIND_MAX_CHARS} znaków.
-          Zmienia język, nacisk i szczegółowość.
-        </li>
-      </ul>
-      <p>Działają na tę jedną odpowiedź, więc wysyłaj je z każdą wiadomością, której mają dotyczyć.</p>
-      <Code>{json(inManner)}</Code>
-      <p>
-        Odpowiedź powtarza każde z nich, które było w wiadomości, a z notatki mówi tylko, czy asystent ją dostał. Bez
-        nich ma te same pola co zawsze.
-      </p>
-      <Code>{json(repeated)}</Code>
-      <p>
-        W MCP to argumenty narzędzia, a w A2A pola w <code>metadata</code> wiadomości.
-      </p>
+    <Section id="styl" language={language}>
+      <Paragraph language={language}>{page.manner}</Paragraph>
+      <Lines language={language} lines={page.manner_fields} />
+      <Paragraph language={language}>{page.manner_once}</Paragraph>
+      <Code language={language} name={page.headings.styl}>{json(inManner)}</Code>
+      <Paragraph language={language}>{page.manner_repeated}</Paragraph>
+      <Code language={language} name={Object.keys(REPEATED).join(", ")}>{json(REPEATED)}</Code>
+      <Paragraph language={language}>{page.manner_elsewhere}</Paragraph>
     </Section>
   );
 }
 
-function Mcp() {
+function Mcp({ language }: InLanguage) {
+  const { mcp, tools_heading, mcp_last } = pageTexts[language];
   return (
-    <Section id="mcp">
-      <p>
-        Adres: <code>{mcpUrl}</code> (Streamable HTTP, bez OAuth, token w nagłówku Authorization). Narzędzie{" "}
-        <code>ask_candidate</code> bierze <code>question</code>, a opcjonalnie <code>conversation_id</code>,{" "}
-        <code>concise</code> i <code>mind</code>, i oddaje ten sam JSON co REST.
-      </p>
-      <h3>Lista narzędzi</h3>
-      <Code>{TOOLS_CURL}</Code>
-      {CLIENTS.map(({ name, config }) => (
+    <Section id="mcp" language={language}>
+      <Paragraph language={language}>{mcp}</Paragraph>
+      <h3>{tools_heading}</h3>
+      <Code language={language} name={tools_heading}>{TOOLS_CURL}</Code>
+      {CLIENTS.map(({ name, file, config }) => (
         <Fragment key={name}>
-          <h3>{name}</h3>
-          <Code>{config}</Code>
+          <h3>
+            {name}
+            {file === null ? null : (
+              <>
+                , <code>{file}</code>
+              </>
+            )}
+          </h3>
+          <Code language={language} name={name}>
+            {config}
+          </Code>
         </Fragment>
       ))}
-      <p>
-        Konektory ChatGPT nie wysyłają nagłówka Authorization, więc dla nich zostaje czat w przeglądarce albo wywołanie
-        REST ze skryptu.
-      </p>
+      <Paragraph language={language}>{mcp_last}</Paragraph>
     </Section>
   );
 }
 
-function A2a() {
+function A2a({ language }: InLanguage) {
+  const { a2a, a2a_method, a2a_client, headings } = pageTexts[language];
+  const { question } = texts.door_example[language];
   return (
-    <Section id="a2a">
-      <p>
-        Karta agenta: <a href={cardPath}>{cardPath}</a>. Adres: <code>{a2aUrl}</code> (JSON-RPC, protokół 1.0, bez
-        strumienia, token w nagłówku Authorization).
-      </p>
-      <p>
-        Metoda <code>SendMessage</code> oddaje jedną wiadomość: tekst odpowiedzi i ten sam JSON co REST. Jej{" "}
-        <code>contextId</code> wyślij z następną wiadomością, żeby kontynuować rozmowę, a w pierwszej go pomiń.{" "}
-        <code>concise</code> i <code>mind</code> dodajesz tak: <code>{'"metadata": {"concise": true, "mind": "…"}'}</code>.
-      </p>
-      <Code>{A2A_CURL}</Code>
-      <h3>Klient a2a</h3>
-      <Code>{A2A_CLIENT}</Code>
+    <Section id="a2a" language={language}>
+      <Paragraph language={language}>{a2a}</Paragraph>
+      <Paragraph language={language}>{a2a_method}</Paragraph>
+      <Code language={language} name={headings.a2a}>{a2aCurl(question)}</Code>
+      <h3>{a2a_client}</h3>
+      <Code language={language} name={a2a_client}>
+        {`a2a send -a ${siteUrl} --auth "${authorization.Authorization}" "${question}"`}
+      </Code>
     </Section>
   );
 }
 
-function Limits() {
+function Errors({ language }: InLanguage) {
+  const { errors, errors_of_protocol, status, error, error_meanings } = pageTexts[language];
   return (
-    <Section id="limity">
-      <ul>
-        <li>
-          {MINUTE_LIMIT} pytań na minutę i {DAY_LIMIT} na dobę na token.
-        </li>
-        <li>{MESSAGE_MAX_CHARS} znaków w wiadomości.</li>
-        <li>{CONVERSATION_MAX_TURNS} pytań w jednej rozmowie.</li>
-        <li>
-          {linkDayCap} dziennie na model dla jednego linku: po ich wyczerpaniu asystent odpowiada{" "}
-          <code>quota_exhausted</code> do północy w Warszawie, tak samo jak po {DAY_LIMIT} pytaniach.
-        </li>
-        <li>
-          Miesięczny budżet na model: po jego wyczerpaniu asystent odpowiada <code>agent_paused</code>.
-        </li>
-      </ul>
-    </Section>
-  );
-}
-
-function Errors() {
-  return (
-    <Section id="bledy">
-      <p>
-        Błąd to JSON z polami <code>code</code> i <code>message</code>, a przy limicie pytań także{" "}
-        <code>retry_after</code>, w sekundach. Narzędzie MCP oddaje ten sam JSON jako wynik z <code>isError</code>, a
-        A2A w <code>error.data</code>.
-      </p>
+    <Section id="bledy" language={language}>
+      <Paragraph language={language}>{errors}</Paragraph>
+      <Paragraph language={language}>{errors_of_protocol}</Paragraph>
       <table className={styles.table}>
         <thead>
           <tr>
-            <th scope="col">Status</th>
-            <th scope="col">Kod i znaczenie</th>
+            <th scope="col">{status}</th>
+            <th scope="col">{error}</th>
           </tr>
         </thead>
         <tbody>
@@ -424,7 +365,7 @@ function Errors() {
               <td>
                 <code>{code}</code>
                 <br />
-                {MEANINGS[code]}
+                {error_meanings[code]}
               </td>
             </tr>
           ))}
@@ -434,46 +375,58 @@ function Errors() {
   );
 }
 
-function DataNotice() {
+function DataNotice({ language }: InLanguage) {
+  const { binding, headings } = pageTexts[language];
   return (
     <>
-      <Section id="dane">
-        <ul>
-          {texts.data_notice.map((line) => (
-            <li key={line}>
-              <Line>{line}</Line>
-            </li>
-          ))}
-        </ul>
+      <Section id="dane" language={language}>
+        {binding === null ? null : <p>{binding}</p>}
+        <Lines language={language} lines={docs.notice[language]} />
       </Section>
       <section id="sprzeciw" className={styles.objection}>
-        <h2>{HEADINGS.sprzeciw}</h2>
-        <p>
-          <Line>{texts.objection}</Line>
-        </p>
+        <h2>{headings.sprzeciw}</h2>
+        <Paragraph language={language}>{docs.objection[language]}</Paragraph>
       </section>
     </>
   );
 }
 
-export default function DocsPage() {
+/** What the visitor chose, then what the address asks for: a program and its author come with no choice. */
+async function languageFor(searchParams: PageProps<"/docs">["searchParams"]): Promise<Language> {
+  return screenLanguage((await searchParams).lang);
+}
+
+export async function generateMetadata({ searchParams }: PageProps<"/docs">): Promise<Metadata> {
+  return { title: docs.title[await languageFor(searchParams)] };
+}
+
+export default async function DocsPage({ searchParams }: PageProps<"/docs">) {
+  const language = await languageFor(searchParams);
   return (
-    <main className={styles.page} lang="pl">
-      <ArrowLink to="back" href="/">
-        {uiText.back_to_chat.pl}
-      </ArrowLink>
-      <h1>{texts.docs_title}</h1>
-      <p className={styles.lead}>{texts.docs_lead}</p>
-      <Contents />
-      <Facts />
-      <Access />
-      <Rest />
-      <StyleAndMind />
-      <Mcp />
-      <A2a />
-      <Limits />
-      <Errors />
-      <DataNotice />
+    <main className={styles.page} lang={language}>
+      <header className="view-top">
+        <ArrowLink to="back" href="/">
+          {uiText.back_to_chat[language]}
+        </ArrowLink>
+        <LanguageSwitch language={language} />
+      </header>
+      <h1>{docs.title[language]}</h1>
+      <p className={styles.lead}>{docs.lead[language]}</p>
+      <Contents language={language} />
+      <Results language={language} />
+      <Section id="dzialanie" language={language}>
+        <Lines language={language} lines={docs.facts[language]} />
+      </Section>
+      <Access language={language} />
+      <Rest language={language} />
+      <Manner language={language} />
+      <Mcp language={language} />
+      <A2a language={language} />
+      <Section id="limity" language={language}>
+        <Lines language={language} lines={pageTexts[language].limits} />
+      </Section>
+      <Errors language={language} />
+      <DataNotice language={language} />
     </main>
   );
 }

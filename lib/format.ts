@@ -1,6 +1,6 @@
 import type { Language } from "./types.ts";
 
-// How a date and a cost stand on a page and in a mail, by the clock in Warsaw. Pure.
+// How a date, a number and a cost stand on a page and in a mail, by the clock in Warsaw. Pure.
 
 const DATE_FORMATS: Record<Language, Intl.DateTimeFormat> = {
   pl: new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", day: "2-digit", month: "2-digit" }),
@@ -16,6 +16,12 @@ const TIME_FORMAT = new Intl.DateTimeFormat("en-GB", {
   minute: "2-digit",
   hourCycle: "h23",
 });
+
+const COUNT_FORMATS: Record<Language, Intl.NumberFormat> = {
+  // Polish leaves four digits ungrouped by itself.
+  pl: new Intl.NumberFormat("pl-PL", { useGrouping: "always" }),
+  en: new Intl.NumberFormat("en-GB", { useGrouping: "always" }),
+};
 
 /** The day, as `14.03` or `14 Mar`. */
 export function formatDay(iso: string, language: Language): string {
@@ -34,6 +40,17 @@ export function formatDate(iso: string, language: Language): string {
 
 export function formatMoment(iso: string, language: Language): string {
   return `${formatDay(iso, language)} ${formatTime(iso)}`;
+}
+
+/** A whole number, as `1 850` or `1,850`. */
+export function formatCount(count: number, language: Language): string {
+  return COUNT_FORMATS[language].format(count);
+}
+
+/** How long an answer took, as `4,1 s` or `4.1 s`. */
+export function formatSeconds(seconds: number, language: Language): string {
+  const shown = seconds.toFixed(1);
+  return `${language === "pl" ? shown.replace(".", ",") : shown} s`;
 }
 
 export function formatUsd(microUsd: number, digits: number, language: Language): string {

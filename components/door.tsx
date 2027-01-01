@@ -1,5 +1,6 @@
 import type { AccessTexts, CandidateTexts, Language, Photo, Profile } from "../lib/types.ts";
 import { uiText } from "../lib/ui-text.ts";
+import { LanguageSwitch } from "./language-switch.tsx";
 import { Portrait } from "./photo.tsx";
 import { TokenForm } from "./token-form.tsx";
 
@@ -23,7 +24,10 @@ export function Door({
   const accessTexts: AccessTexts = { access_ended: texts.access_ended, quota: texts.quota, paused: texts.paused };
   return (
     <main className="plain-page" lang={language}>
-      <Portrait photo={photo} />
+      <header className="view-top">
+        <Portrait photo={photo} />
+        <LanguageSwitch language={language} />
+      </header>
       <h1>{texts.title[language]}</h1>
       {ended ? <p className="error">{texts.access_ended[language]}</p> : null}
       <p>{texts.door_lead[language]}</p>

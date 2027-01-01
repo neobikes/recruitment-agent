@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { candidate } from "../../../candidate/index.ts";
 import { authenticateApi } from "../../../lib/auth.ts";
+import { readBody } from "../../../lib/body.ts";
 import { ownConversation, refusalOf } from "../../../lib/conversation.ts";
 import { errorResponse } from "../../../lib/errors.ts";
 import { versionAt } from "../../../lib/ratings.ts";
@@ -26,8 +27,8 @@ export async function POST(request: Request): Promise<Response> {
   const auth = await authenticateApi(request, { from: "cookie" });
   if (!auth.ok) return errorResponse(auth.code);
 
-  const body = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!body.success) return errorResponse("invalid_request");
+  const body = await readBody(request, bodySchema);
+  if (!body.ok) return body.response;
   const { conversation_id: conversationId, turn, concise, friendly } = body.data;
 
   let gate: GateResult;

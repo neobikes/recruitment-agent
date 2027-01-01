@@ -4,6 +4,7 @@ import { useState } from "react";
 import styles from "../app/agent/agent.module.css";
 import type { AccessTexts, Language, Localized } from "../lib/types.ts";
 import { TOKEN_PLACE, uiText } from "../lib/ui-text.ts";
+import { copyNote, useCopy } from "./copy.ts";
 import { errorAction, errorText, NO_ANSWER, readError, type RequestError } from "./error-text.ts";
 
 /** What `POST /api/token` answers. */
@@ -35,7 +36,7 @@ export function AgentAccess({
   const [view, setView] = useState<View>({ state });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<RequestError | null>(null);
-  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
+  const { state: copyState, copy } = useCopy();
 
   async function reveal() {
     setBusy(true);
@@ -59,15 +60,6 @@ export function AgentAccess({
     }
   }
 
-  async function copyAll(text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopy("copied");
-    } catch {
-      setCopy("failed");
-    }
-  }
-
   if (view.state === "revealed") {
     const text = commands.replaceAll(TOKEN_PLACE, view.token);
     return (
@@ -75,12 +67,13 @@ export function AgentAccess({
         <pre className={styles.access}>{text}</pre>
         <div className="copy-row">
           {/* The button that was pressed is gone, so the focus goes to the next one. */}
-          <button type="button" className="filled" autoFocus onClick={() => void copyAll(text)}>
+          <button type="button" className="filled" autoFocus onClick={() => void copy(text)}>
             {uiText.copy_all[language]}
           </button>
-          <span role="status">
-            {copy === "idle" ? null : uiText[copy === "copied" ? "copied" : "copy_failed"][language]}
-          </span>
+          <button type="button" className="outlined" onClick={() => void copy(view.token)}>
+            {uiText.copy_token[language]}
+          </button>
+          <span role="status">{copyNote(copyState, language)}</span>
         </div>
       </>
     );

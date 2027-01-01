@@ -32,6 +32,14 @@ const answerSchema = z.object({
   result: z.object({ delivered: z.array(z.string()), queued: z.array(z.string()) }),
 });
 
+/** What Cloudflare's own number of the error is read from; its words may hold an address. */
+const refusalSchema = z.object({ errors: z.array(z.object({ code: z.int() })).min(1) });
+
+async function refusalOf(response: Response): Promise<string> {
+  const refusal = refusalSchema.safeParse(await response.json().catch(() => null));
+  return refusal.success ? `HTTP ${response.status}, code ${refusal.data.errors[0].code}` : `HTTP ${response.status}`;
+}
+
 /** Sends the mail, in one try. */
 export async function sendMail(mail: Mail, { accountId, token }: MailAccess): Promise<void> {
   const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/email/sending/send`, {
@@ -40,7 +48,7 @@ export async function sendMail(mail: Mail, { accountId, token }: MailAccess): Pr
     body: JSON.stringify(mail),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  if (!response.ok) throw new MailNotSent(`HTTP ${response.status}`);
+  if (!response.ok) throw new MailNotSent(await refusalOf(response));
   const answer = answerSchema.safeParse(await response.json().catch(() => null));
   if (!answer.success) throw new MailNotSent(`HTTP ${response.status} with an answer of another form`);
   const { delivered, queued } = answer.data.result;

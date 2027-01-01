@@ -25,6 +25,7 @@ import {
   MIND_MAX_CHARS,
   warsawDay,
 } from "../lib/limits.ts";
+import { allLines, groundOf } from "../lib/lines.ts";
 import { signToken, type TokenKind } from "../lib/tokens.ts";
 import type { AnswerPayload, Candidate, ChatRequest, Profile } from "../lib/types.ts";
 
@@ -34,7 +35,7 @@ const USAGE =
   "                              [--concise] [--out <md>]";
 
 const CASES_FOLDER = join(import.meta.dirname, "../candidate/eval");
-const OWNER = "panel-check";
+const OWNER = "eval-check";
 const TOKEN_LIFE_S = 3600;
 
 const AT_ONCE = 3;
@@ -60,8 +61,15 @@ const expectSchema = z.strictObject({
   /** Whether the answer names something it does not know. */
   missing: z.boolean().optional(),
   estimate: z.boolean().optional(),
+  /** What the answer opens with, one of them: „Nie”. */
+  opensWith: words.optional(),
+  /** Whether it ends with a question to the visitor. */
+  asksBack: z.boolean().optional(),
   /** The id of a link of the profile. */
   link: z.string().optional(),
+  /** Ids of approved lines: the answer quotes each of these, or one of these. */
+  quotesAll: words.optional(),
+  quotesAny: words.optional(),
 });
 
 const caseSchema = z.strictObject({
@@ -142,7 +150,14 @@ function readCases(paths: readonly string[]): EvalCase[] {
   if (files.length === 0) throw new Error(`no *.json in ${CASES_FOLDER}`);
   const problems = problemsOf(files, candidate.profile);
   if (problems.length > 0) throw new Error(problems.join("\n"));
-  return files.flatMap(({ raw }) => raw as EvalCase[]);
+  const cases = files.flatMap(({ raw }) => raw as EvalCase[]);
+  const ids = new Set(allLines(candidate.fragments).map(({ id }) => id));
+  const unknown = cases
+    .flatMap(({ turns, expect }) => [expect, ...turns.flatMap((turn) => turn.expect ?? [])])
+    .flatMap(({ quotesAll = [], quotesAny = [] }) => [...quotesAll, ...quotesAny])
+    .filter((id) => !ids.has(id));
+  if (unknown.length > 0) throw new Error(`the approved text has no line ${[...new Set(unknown)].join(", ")}`);
+  return cases;
 }
 
 /** The case with `concise` in every turn that does not set its own. */
@@ -153,23 +168,37 @@ function inStyle(testCase: EvalCase, concise: boolean | undefined): EvalCase {
 // The judge.
 
 /** The words the instructions use for their own things, which no visitor should meet unless they said one first. */
-const OWN_WORDS = /(?<!\p{L})(?:quotes|notices|fragment\p{L}*)(?!\p{L})/iu;
+const OWN_WORDS = /(?<!\p{L})(?:question_back|no_data|approved lines|zatwierdzon\p{L}+ lini\p{L}+|fragment\p{L}*)(?!\p{L})/iu;
 /** „Tak.” or „w Toruniu” may be said twice. */
 const MIN_REPEATED_WORDS = 3;
 const SENTENCES = new Intl.Segmenter("pl", { granularity: "sentence" });
 
-/** What an answer says itself, its facts and its estimates: without its gaps and without the sentences code writes. */
-function saidIn({ text, missing, estimate }: AnswerPayload, { texts }: Candidate): string[] {
+/** The sentence on a piece that got no answer, whose words are the visitor's. */
+function isUnanswered(line: string, { texts }: Candidate): boolean {
+  return Object.values(texts.unanswered).some((sentence) => line.startsWith(sentence.split("{words}")[0]));
+}
+
+/** The question an answer ends with; null when it asks none. */
+function questionBackIn({ text, missing }: AnswerPayload): string | null {
+  const last = text.split("\n").at(-1) ?? "";
+  return last.endsWith("?") && !missing.includes(last) ? last : null;
+}
+
+/** What an answer says itself, its facts and its estimates: without its gaps, its question and the sentences code writes. */
+function saidIn(answer: AnswerPayload, about: Candidate): string[] {
+  const { text, missing, estimate } = answer;
+  const { texts } = about;
   const written = [...Object.values(texts.notices), ...Object.values(texts.refusals)];
   const notSaid = new Set([
     ...missing.flatMap((gap) => gap.split("\n")),
     ...written.flatMap(({ pl, en }) => [...pl, ...en]),
-    ...Object.values(texts.ask_candidate),
+    ...[texts.ask_candidate, texts.other_language].flatMap((sentence) => Object.values(sentence)),
+    questionBackIn(answer),
   ]);
   const ending = estimate === null ? "" : ` (${estimate.label})`;
   return text
     .split("\n")
-    .filter((line) => line !== "" && !notSaid.has(line))
+    .filter((line) => line !== "" && !notSaid.has(line) && !isUnanswered(line, about))
     .map((line) => (line.endsWith(ending) ? line.slice(0, line.length - ending.length) : line));
 }
 
@@ -187,8 +216,17 @@ function sentencesOf(texts: readonly string[]): string[] {
     .map((found) => found.join(" "));
 }
 
-function judgeOne(expect: Expect, answer: AnswerPayload, said: readonly string[], { profile }: Candidate): string[] {
-  const { status, includesAll = [], includesAny = [], excludesAny = [], missing, estimate, link } = expect;
+/** Whether an answer quotes the line `id`, in either language. */
+function quotesLine({ sources }: AnswerPayload, id: string, { fragments }: Candidate): boolean {
+  const line = groundOf(fragments, id);
+  if (line === undefined) throw new Error(`no line ${id}`);
+  return sources.some(({ quote }) => quote === line.pl || quote === line.en);
+}
+
+function judgeOne(expect: Expect, answer: AnswerPayload, said: readonly string[], about: Candidate): string[] {
+  const { status, includesAll = [], includesAny = [], excludesAny = [], missing, estimate, opensWith, asksBack, link } = expect;
+  const { quotesAll = [], quotesAny = [] } = expect;
+  const { profile } = about;
   const failures: string[] = [];
   const text = folded(said.join("\n"));
   const holds = (needle: string): boolean => text.includes(folded(needle));
@@ -208,9 +246,19 @@ function judgeOne(expect: Expect, answer: AnswerPayload, said: readonly string[]
   if (estimate !== undefined && (answer.estimate !== null) !== estimate) {
     failures.push(estimate ? "there is no estimate" : "there is an estimate");
   }
+  if (opensWith !== undefined && !opensWith.some((opening) => answer.text.startsWith(opening))) {
+    failures.push(`it does not open with „${opensWith.join("” or „")}”`);
+  }
+  if (asksBack !== undefined && (questionBackIn(answer) !== null) !== asksBack) {
+    failures.push(asksBack ? "it asks nothing back" : `it asks back: ${questionBackIn(answer)}`);
+  }
   if (link !== undefined) {
-    const url = profile.links.find(({ id }) => id === link)?.url;
-    if (!answer.links.some((given) => given.url === url)) failures.push(`the link "${link}" is not given`);
+    const wanted = profile.links.find(({ id }) => id === link);
+    if (!answer.links.some(({ url }) => url === wanted?.url || url === wanted?.englishUrl)) failures.push(`the link "${link}" is not given`);
+  }
+  for (const id of quotesAll.filter((each) => !quotesLine(answer, each, about))) failures.push(`the line ${id} is not quoted`);
+  if (quotesAny.length > 0 && !quotesAny.some((id) => quotesLine(answer, id, about))) {
+    failures.push(`none of the lines ${quotesAny.join(", ")} is quoted`);
   }
   return failures;
 }
@@ -224,9 +272,11 @@ export function judge(testCase: EvalCase, answers: readonly AnswerPayload[], abo
     const last = at === turns.length - 1;
     const said = saidIn(answer, about);
     const own = last ? expect : turn.expect;
+    const isLeftOut = answer.text.split("\n").some((line) => isUnanswered(line, about));
     const failures = own === undefined ? [] : judgeOne(own, answer, said, about);
 
     if (last && language !== "any" && answer.language !== language) failures.push(`the language is "${answer.language}"`);
+    if (isLeftOut) failures.push("a piece got no answer");
     if (answer.ai_generated !== true) failures.push("ai_generated is not true");
     const ownWord = OWN_WORDS.exec([...said, ...answer.missing].join("\n"));
     if (ownWord !== null && !OWN_WORDS.test(turn.message)) failures.push(`a word of the instructions is said: „${ownWord[0]}”`);

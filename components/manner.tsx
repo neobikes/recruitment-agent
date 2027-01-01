@@ -1,11 +1,13 @@
 "use client";
 
-import { type Ref, useId } from "react";
+import { type Ref, useId, useRef } from "react";
+import type { MannerState } from "../lib/kept-manner.ts";
 import { MIND_MAX_CHARS } from "../lib/limits.ts";
 import type { ChatTexts, Language, MindNote, MindRepeat } from "../lib/types.ts";
 import { uiText } from "../lib/ui-text.ts";
+import { useGrowing } from "./growing.ts";
 import { Icon, IconButton } from "./icons.tsx";
-import type { Manner, MannerState } from "./manner-state.ts";
+import type { Manner } from "./manner-state.ts";
 import { PressButton } from "./press-button.tsx";
 
 const REPEATS: readonly MindRepeat[] = ["always", "once"];
@@ -52,13 +54,37 @@ export function MannerIcons({
       <IconButton
         ref={mindButton}
         icon="mind"
-        name={note === null ? uiText.mind[language] : `${uiText.mind_name[language]}: ${note.text}`}
+        name={
+          note === null
+            ? uiText.mind[language]
+            : uiText.mind_on[note.repeat][language].replace("{text}", () => note.text)
+        }
         className={note === null ? undefined : "on"}
         aria-expanded={isOpen}
         aria-controls={isOpen ? panelId : undefined}
         onClick={() => onOpen(!isOpen)}
       />
     </>
+  );
+}
+
+/** In an empty chat: the note that came over from another conversation is still on, and what turns it off. */
+export function MindStillOn({
+  note,
+  onTurnOff,
+  language,
+}: {
+  note: MindNote;
+  onTurnOff: (focusField: boolean) => void;
+  language: Language;
+}) {
+  return (
+    <div className="mind-still-on">
+      <p>{uiText.mind_still_on[language].replace("{text}", () => note.text)}</p>
+      <PressButton className="outlined" onPress={onTurnOff}>
+        {uiText.mind_turn_off[language]}
+      </PressButton>
+    </div>
   );
 }
 
@@ -80,6 +106,8 @@ export function MindPanel({
 }) {
   const headingId = useId();
   const repeatName = useId();
+  const field = useRef<HTMLTextAreaElement>(null);
+  useGrowing(field, draft.text);
   return (
     <section id={id} className="mind-panel" aria-labelledby={headingId}>
       <div className="mind-panel-top">
@@ -87,6 +115,7 @@ export function MindPanel({
         <IconButton icon="close" name={uiText.close[language]} onClick={onClose} />
       </div>
       <textarea
+        ref={field}
         autoFocus
         rows={2}
         maxLength={MIND_MAX_CHARS}

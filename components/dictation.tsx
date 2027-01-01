@@ -6,6 +6,7 @@ import type { ChatTexts, DictatedText, DictationFault, Engine, Language } from "
 import { uiText } from "../lib/ui-text.ts";
 import { SAMPLE_RATE, toWav } from "../lib/wav.ts";
 import { errorAction, errorText, NO_ANSWER, readError, type RequestError } from "./error-text.ts";
+import { useEscape } from "./escape.ts";
 import { Icon } from "./icons.tsx";
 import { PressButton } from "./press-button.tsx";
 
@@ -405,15 +406,7 @@ export function DictationStrip({
     (isRecording ? done : strip).current?.focus();
   }, [isRecording]);
 
-  useEffect(() => {
-    function keyDown(event: KeyboardEvent) {
-      // Escape closes an open dialog first.
-      if (event.key !== "Escape" || document.querySelector("dialog:modal") !== null) return;
-      cancel(true);
-    }
-    document.addEventListener("keydown", keyDown);
-    return () => document.removeEventListener("keydown", keyDown);
-  }, [cancel]);
+  useEscape(true, () => cancel(true), () => strip.current);
 
   const working = phase.at === "working" ? phase.engine : engine;
   return (

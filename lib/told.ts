@@ -3,7 +3,7 @@
 
 import { instructions } from "./instructions.ts";
 import { mannerTexts } from "./manner.ts";
-import type { Profile } from "./types.ts";
+import type { Candidate, Profile } from "./types.ts";
 import { END, literal, START } from "./wording.ts";
 
 const RUN = 8;
@@ -27,14 +27,14 @@ const known = new WeakMap<Profile, (text: string) => string | null>();
  * Finds the first eight words in a row of a text that are the operator's own in any style, or null. The profile's names end
  * a run, for “I am the AI assistant of …, a candidate for the role of … at …” is a right answer.
  */
-export function copiedInstruction(profile: Profile): (text: string) => string | null {
+export function copiedInstruction({ profile, topics, jobAd }: Pick<Candidate, "profile" | "topics" | "jobAd">): (text: string) => string | null {
   const ready = known.get(profile);
   if (ready !== undefined) return ready;
   const { name, role, company } = profile;
   const [first] = name.split(" ");
   const names = new RegExp(`${START}(?:${[name, first, role, company].map(literal).join("|")})${END}`, "gu");
   const told = [
-    instructions(profile),
+    instructions({ profile, topics, jobAd }),
     ...mannerTexts(profile),
   ];
   const find = copiedFrom(told.map((text) => text.replace(names, "\n")));

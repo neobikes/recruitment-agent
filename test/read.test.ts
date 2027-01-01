@@ -55,7 +55,11 @@ function answerOf(point: string, language: Language = "pl"): Answer {
     points: [point],
     estimates: [],
     missing: [],
+    opening: [],
     notices: [],
+    question_back: null,
+    order: null,
+    next: null,
     sources: [],
     grounds: { points: [[]], estimates: [] },
     links: [],
@@ -74,8 +78,9 @@ async function stored(recipient: string): Promise<ReadRequest> {
     style: PLAIN,
     mind: null,
     answer: answerOf("Uczy pływania od 05.2023. Zna Redis."),
-    restyled: [{ style: askedStyle(true), answer: answerOf(CONCISE_SAID), costMicroUsd: 0 }],
+    restyled: [{ style: askedStyle(true), answer: answerOf(CONCISE_SAID), costMicroUsd: 0, seconds: null }],
     costMicroUsd: 0,
+    seconds: null,
     refusals: [],
   };
   const turns = [

@@ -3,9 +3,12 @@
 import { useEffect, useState } from "react";
 
 // One bubble for the page. It shows the `data-tip` of the control under a mouse or reached with Tab, and says for a while
-// what a touch, which gets no tooltip, has changed. The stylesheet places it beside its anchor.
+// what a touch, which gets no tooltip, has changed. The stylesheet places it beside its anchor. One that a mouse opened lets
+// the pointer in, so that it can be read whole and its words selected; any other lets presses through to what it covers.
 
 const SHOW_AFTER_MS = 500;
+/** Long enough for the pointer to cross from the control to the bubble. */
+const HIDE_AFTER_MS = 200;
 const SAY_FOR_MS = 5000;
 
 declare global {
@@ -24,10 +27,13 @@ function tippedAt(target: EventTarget | null): HTMLElement | null {
 function createTip() {
   let bubble: HTMLElement | null = null;
   let shown: Shown | null = null;
+  /** The control of the tip that is shown. */
+  let anchor: HTMLElement | null = null;
   let hovered: HTMLElement | null = null;
   /** Whether the last key or press was Tab: a focus that the page moves by itself opens nothing. */
   let isTabbing = false;
   let opening: ReturnType<typeof setTimeout> | undefined;
+  /** Hides what the pointer has left, or what was said for its time. */
   let ending: ReturnType<typeof setTimeout> | undefined;
 
   function hide() {
@@ -35,15 +41,23 @@ function createTip() {
     clearTimeout(ending);
     if (shown === null) return;
     shown = null;
+    anchor = null;
     bubble?.hidePopover();
   }
 
-  function show(anchor: HTMLElement, text: string, how: Shown) {
+  function show(control: HTMLElement, text: string, how: Shown) {
     hide();
     if (bubble === null) return;
     bubble.textContent = text;
-    bubble.showPopover({ source: anchor });
+    bubble.classList.toggle("hovered", how === "hovered");
+    bubble.classList.toggle("beside", control.closest(".screen > .sidebar") !== null);
+    bubble.showPopover({ source: control });
     shown = how;
+    anchor = control;
+  }
+
+  function isInBubble(target: EventTarget | null): boolean {
+    return target instanceof Node && bubble !== null && bubble.contains(target);
   }
 
   /** What is said stays for its time. */
@@ -56,7 +70,15 @@ function createTip() {
     if (target === hovered) return;
     hovered = target;
     clearTimeout(opening);
-    if (shown === "hovered") hide();
+    if (shown === "hovered") {
+      clearTimeout(ending);
+      if (target === anchor) return;
+      if (target === null) {
+        ending = setTimeout(hide, HIDE_AFTER_MS);
+        return;
+      }
+      hide();
+    }
     if (target === null) return;
     opening = setTimeout(() => {
       const { tip } = target.dataset;
@@ -68,9 +90,9 @@ function createTip() {
     place(element: HTMLElement | null) {
       bubble = element;
     },
-    /** Says `text` over `anchor` for a while. */
-    say(anchor: HTMLElement, text: string) {
-      show(anchor, text, "said");
+    /** Says `text` over `control` for a while. */
+    say(control: HTMLElement, text: string) {
+      show(control, text, "said");
       ending = setTimeout(hide, SAY_FOR_MS);
     },
     /** Listens to the page; returns what ends it. */
@@ -80,21 +102,28 @@ function createTip() {
       document.addEventListener(
         "pointerover",
         ({ pointerType, target }) => {
-          if (pointerType === "mouse") hover(tippedAt(target));
+          // The bubble belongs to its control.
+          if (pointerType === "mouse") hover(isInBubble(target) ? anchor : tippedAt(target));
         },
         capture,
       );
       document.documentElement.addEventListener("pointerleave", () => hover(null), { signal: listening.signal });
       document.addEventListener(
         "pointerdown",
-        () => {
+        ({ target }) => {
           isTabbing = false;
-          hideTip();
+          if (!isInBubble(target)) hideTip();
         },
         capture,
       );
       // A press with the keyboard has no pointer.
-      document.addEventListener("click", hideTip, capture);
+      document.addEventListener(
+        "click",
+        ({ target }) => {
+          if (!isInBubble(target)) hideTip();
+        },
+        capture,
+      );
       document.addEventListener(
         "keydown",
         ({ key }) => {

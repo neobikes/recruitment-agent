@@ -63,12 +63,12 @@ const at = <T>(months: readonly T[], month: string): T => months[Number(month) -
 
 const DATES: PerLanguage<Dates> = {
   pl: {
-    day: (day, month, year) => `${Number(day)} ${at(POLISH_MONTHS, month).genitive} ${year} roku`,
+    day: (day, month, year) => `${Number(day)} ${at(POLISH_MONTHS, month).genitive} ${year}`,
     month: (before, month, year) =>
-      `${at(POLISH_MONTHS, month)[CASE_AFTER.get(before.toLowerCase()) ?? "nominative"]} ${year} roku`,
+      `${at(POLISH_MONTHS, month)[CASE_AFTER.get(before.toLowerCase()) ?? "nominative"]} ${year}`,
     months: (before, first, last, year) => {
       const opening = /^w$/i.test(before) ? `${before} okresie od` : `${before} od`;
-      return `${opening} ${at(POLISH_MONTHS, first).genitive} do ${at(POLISH_MONTHS, last).genitive} ${year} roku`;
+      return `${opening} ${at(POLISH_MONTHS, first).genitive} do ${at(POLISH_MONTHS, last).genitive} ${year}`;
     },
   },
   en: {
@@ -107,21 +107,27 @@ const NAMES: readonly [string, string][] = [
   ["Make.com", "Make com"],
 ];
 
+/** A text with the months of its dates in words: „od 06.2024” is „od czerwca 2024”. `after` follows each year. */
+export function datesInWords(text: string, language: Language, after = ""): string {
+  const { day, month, months } = DATES[language];
+  return text
+    .replace(DAY, (_, d: string, m: string, year: string) => `${day(d, m, year)}${after}`)
+    .replace(MONTHS_OF_YEAR, (_, before: string | undefined, first: string, last: string, year: string) =>
+      `${months(before ?? "", first, last, year).trim()}${after}`,
+    )
+    .replace(MONTH_OF_YEAR, (_, before: string | undefined, m: string, year: string) =>
+      `${before ?? ""} ${month(before ?? "", m, year)}${after}`.trim(),
+    );
+}
+
+/** After the year of a date in digits, which a voice would leave bare. */
+const YEAR_WORD: PerLanguage<string> = { pl: " roku", en: "" };
+
 /** A text as it is said: what a voice would misread is written in words. */
 function spoken(text: string, language: Language): string {
   const { and, to, link } = WORDS[language];
-  const { day, month, months } = DATES[language];
-  const written = text
-    .normalize("NFC")
-    .replace(/\s+/gu, " ")
-    .replace(ADDRESS, link)
-    .replace(DAY, (_, d: string, m: string, year: string) => day(d, m, year))
-    .replace(MONTHS_OF_YEAR, (_, before: string | undefined, first: string, last: string, year: string) =>
-      months(before ?? "", first, last, year).trim(),
-    )
-    .replace(MONTH_OF_YEAR, (_, before: string | undefined, m: string, year: string) =>
-      `${before ?? ""} ${month(before ?? "", m, year)}`.trim(),
-    )
+  const plain = text.normalize("NFC").replace(/\s+/gu, " ").replace(ADDRESS, link);
+  const written = datesInWords(plain, language, YEAR_WORD[language])
     .replace(RANGE, `$1 ${to} $2`)
     .replace(THOUSANDS, (figure) => figure.replaceAll(" ", ""))
     .replace(SLASH_AT_START, "")
@@ -168,7 +174,10 @@ export interface Sentence {
 }
 
 /** The paragraphs of an answer that are read, by the name each carries on the screen. */
-export const partName = (kind: "points" | "estimates" | "missing" | "notices", index: number | "label") =>
+export const partName = (
+  kind: "opening" | "points" | "estimates" | "missing" | "notices" | "question_back",
+  index: number | "label",
+) =>
   `${kind}-${index}`;
 /** The one paragraph of an answer of the process mode. */
 export const WHOLE_TEXT = "text";
@@ -178,16 +187,16 @@ export const WHOLE_TEXT = "text";
  * process mode, which only earlier versions had, is read from its whole text.
  */
 export function readingOf(answer: Answer, texts: Pick<ChatTexts, "estimate_label">): Sentence[] {
-  const { language, points, estimates, missing, notices, process, text } = answer;
+  const { language, opening, points, estimates, missing, notices, question_back, order, process, text } = answer;
   const sentences: Sentence[] = [];
-  const read = (part: string, written: string, label?: { part: string; text: string }) => {
+  const read = (part: string, written: string, label?: { part: string; text: string; start: number }) => {
     for (const [at, span] of sentencesIn(written).entries()) {
       const said = spoken(written.slice(span.start, span.end), language);
       if (said === "") continue;
       const place: Place = { part, ...span };
       if (at > 0 || label === undefined) sentences.push({ said, places: [place] });
       else {
-        const labelPlace: Place = { part: label.part, start: 0, end: label.text.length };
+        const labelPlace: Place = { part: label.part, start: label.start, end: label.start + label.text.length };
         sentences.push({ said: `${spoken(label.text, language)}: ${said}`, places: [labelPlace, place] });
       }
     }
@@ -196,12 +205,23 @@ export function readingOf(answer: Answer, texts: Pick<ChatTexts, "estimate_label
     read(WHOLE_TEXT, text);
     return sentences;
   }
-  points.forEach((point, index) => read(partName("points", index), point));
-  const estimateLabel = { part: partName("estimates", "label"), text: texts.estimate_label[language] };
-  estimates.forEach((estimate, index) => read(partName("estimates", index), estimate, estimateLabel));
-  const missingLabel = { part: partName("missing", "label"), text: uiText.missing_heading[language] };
-  missing.forEach((gap, index) => read(partName("missing", index), gap, index === 0 ? missingLabel : undefined));
+  opening.forEach((sentence, index) => read(partName("opening", index), sentence));
+  const estimateLabel = { part: partName("estimates", "label"), text: texts.estimate_label[language], start: 0 };
+  const missingLabel = { part: partName("missing", "label"), text: uiText.missing_heading[language], start: 0 };
+  if (order === null) {
+    points.forEach((point, index) => read(partName("points", index), point));
+    estimates.forEach((estimate, index) => read(partName("estimates", index), estimate, estimateLabel));
+    missing.forEach((gap, index) => read(partName("missing", index), gap, index === 0 ? missingLabel : undefined));
+  } else {
+    for (const { kind, index } of order) {
+      const [part, written] = [partName(kind, index), answer[kind][index]];
+      // In a list the label stands after its text, in brackets.
+      const label = { part, text: estimateLabel.text, start: written.length + " (".length };
+      read(part, written, kind === "estimates" ? label : undefined);
+    }
+  }
   notices.forEach((notice, index) => read(partName("notices", index), notice));
+  if (question_back !== null) read(partName("question_back", 0), question_back);
   return sentences;
 }
 

@@ -9,37 +9,63 @@ import { requiredEnv } from "./env.ts";
 // `APICallError` carries the whole prompt in `requestBodyValues`.
 
 const CALL_TIMEOUT_MS = 25_000;
+const JUDGE_TIMEOUT_MS = 4_000;
 
 interface Preset {
   model: string;
   options: Pick<AnthropicLanguageModelOptions, "thinking" | "effort">;
   maxOutputTokens: number;
+  price: Price;
 }
 
+/** USD per million tokens, which is micro-USD per token. */
+interface Price {
+  input: number;
+  cacheRead: number;
+  cacheWriteOneHour: number;
+  output: number;
+}
+
+const OPUS: Price = { input: 4, cacheRead: 0.2, cacheWriteOneHour: 8, output: 20 };
+const SONNET: Price = { input: 2, cacheRead: 0.1, cacheWriteOneHour: 4, output: 10 };
+const HAIKU: Price = { input: 0.1, cacheRead: 0.01, cacheWriteOneHour: 0.2, output: 0.5 };
+
 const PRESETS = {
+  "opus-5-6-low": {
+    model: "claude-opus-5-6",
+    options: { effort: "low" },
+    maxOutputTokens: 4000,
+    price: OPUS,
+  },
   "sonnet-5-5-low": {
     model: "claude-sonnet-5-5",
     options: { thinking: { type: "between_tools" }, effort: "low" },
     maxOutputTokens: 2000,
+    price: SONNET,
   },
   "sonnet-5-5-medium": {
     model: "claude-sonnet-5-5",
     options: { thinking: { type: "adaptive" }, effort: "medium" },
     maxOutputTokens: 4000,
+    price: SONNET,
   },
   "sonnet-5-6-low": {
     model: "claude-sonnet-5-6",
     options: { effort: "low" },
     maxOutputTokens: 3000,
+    price: SONNET,
+  },
+  "haiku-5-5-medium": {
+    model: "claude-haiku-5-5",
+    options: { effort: "medium" },
+    maxOutputTokens: 1500,
+    price: HAIKU,
   },
 } satisfies Record<string, Preset>;
 
 type PresetName = keyof typeof PRESETS;
 
-const DEFAULT_PRESET: PresetName = "sonnet-5-5-low";
-
-/** USD per million tokens, which is micro-USD per token; the same for the model of every preset. */
-const PRICE = { input: 2, cacheRead: 0.1, cacheWriteOneHour: 4, output: 10 };
+const DEFAULT_PRESET: PresetName = "opus-5-6-low";
 
 /** The assistant is paused by its provider: the credit balance is used up or a usage limit is reached. */
 export class AgentPaused extends Error {
@@ -85,13 +111,14 @@ function isPresetName(name: string): name is PresetName {
   return Object.hasOwn(PRESETS, name);
 }
 
+/** The preset of the answers. */
 function preset(): Preset {
   const name = process.env.AGENT_MODEL_PRESET ?? DEFAULT_PRESET;
   if (!isPresetName(name)) throw new Error(`AGENT_MODEL_PRESET is none of ${Object.keys(PRESETS).join(", ")}`);
   return PRESETS[name];
 }
 
-function microUsdOf(usage: LanguageModelUsage | undefined): number {
+function microUsdOf(usage: LanguageModelUsage | undefined, price: Price): number {
   const input = usage?.inputTokenDetails.noCacheTokens;
   const cacheRead = usage?.inputTokenDetails.cacheReadTokens;
   const cacheWrite = usage?.inputTokenDetails.cacheWriteTokens;
@@ -100,7 +127,7 @@ function microUsdOf(usage: LanguageModelUsage | undefined): number {
     throw new UpstreamFailed("usage_missing");
   }
   return Math.ceil(
-    input * PRICE.input + cacheRead * PRICE.cacheRead + cacheWrite * PRICE.cacheWriteOneHour + output * PRICE.output,
+    input * price.input + cacheRead * price.cacheRead + cacheWrite * price.cacheWriteOneHour + output * price.output,
   );
 }
 
@@ -112,8 +139,24 @@ function isCreditExhausted(error: unknown): boolean {
   );
 }
 
-export async function callModel<T>({ system, messages, schema }: ModelRequest<T>): Promise<ModelResult<T>> {
-  const { model, options, maxOutputTokens } = preset();
+export function callModel<T>(request: ModelRequest<T>): Promise<ModelResult<T>> {
+  return callWith(request, preset(), { retries: 1, timeoutMs: CALL_TIMEOUT_MS });
+}
+
+/** One call of a model that judges a piece of an answer: once, and in time or not at all. */
+const judging =
+  (name: PresetName) =>
+  <T>(request: ModelRequest<T>): Promise<ModelResult<T>> =>
+    callWith(request, PRESETS[name], { retries: 0, timeoutMs: JUDGE_TIMEOUT_MS });
+
+/** The models that passed the trial, each for its own question. */
+export const JUDGES = { part: judging("sonnet-5-6-low"), gap: judging("haiku-5-5-medium") };
+
+async function callWith<T>(
+  { system, messages, schema }: ModelRequest<T>,
+  { model, options, maxOutputTokens, price }: Preset,
+  { retries, timeoutMs }: { retries: number; timeoutMs: number },
+): Promise<ModelResult<T>> {
   const anthropic = createAnthropic({ apiKey: requiredEnv("AGENT_ANTHROPIC_API_KEY") });
   let outcome: Outcome<T>;
   let usage: LanguageModelUsage | undefined;
@@ -130,8 +173,8 @@ export async function callModel<T>({ system, messages, schema }: ModelRequest<T>
       allowSystemInMessages: true,
       output: Output.object({ schema }),
       maxOutputTokens,
-      maxRetries: 1,
-      abortSignal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+      maxRetries: retries,
+      abortSignal: AbortSignal.timeout(timeoutMs),
       providerOptions: {
         anthropic: { ...options, structuredOutputMode: "outputFormat" } satisfies AnthropicLanguageModelOptions,
       },
@@ -158,5 +201,5 @@ export async function callModel<T>({ system, messages, schema }: ModelRequest<T>
       throw new UpstreamFailed("call_failed");
     }
   }
-  return { ...outcome, costMicroUsd: microUsdOf(usage) };
+  return { ...outcome, costMicroUsd: microUsdOf(usage, price) };
 }

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { authenticateApi } from "../../../lib/auth.ts";
+import { readBody } from "../../../lib/body.ts";
 import { errorResponse } from "../../../lib/errors.ts";
 import { runRestyle } from "../../../lib/restyle-turn.ts";
 import type { RestyleRequest } from "../../../lib/types.ts";
@@ -18,11 +19,11 @@ export async function POST(request: Request): Promise<Response> {
   const auth = await authenticateApi(request, { from: "cookie" });
   if (!auth.ok) return errorResponse(auth.code);
 
-  const body = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!body.success) return errorResponse("invalid_request");
+  const body = await readBody(request, bodySchema);
+  if (!body.ok) return body.response;
 
   const { conversation_id: conversationId, turn: place, concise } = body.data;
   const outcome = await runRestyle({ recipient: auth.recipient, conversationId, place, concise });
-  if (!outcome.ok) return errorResponse(outcome.code, { retryAfterS: outcome.retryAfterS });
+  if (!outcome.ok) return errorResponse(outcome.code, outcome);
   return Response.json(outcome.payload);
 }

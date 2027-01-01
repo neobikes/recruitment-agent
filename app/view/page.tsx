@@ -7,15 +7,16 @@ import { LanguageSwitch } from "../../components/language-switch.tsx";
 import { QuoteList, QuotesScope } from "../../components/quotes.tsx";
 import { RatingLine, ratingCounts } from "../../components/rating-line.tsx";
 import { screenLanguage } from "../../components/screen-language.ts";
-import { formatDate, formatMoment, formatUsd } from "../../lib/format.ts";
+import { formatDate, formatMoment, formatSeconds, formatUsd } from "../../lib/format.ts";
 import { spokenIn } from "../../lib/language.ts";
 import { QUOTATION } from "../../lib/note.ts";
 import { pageView } from "../../lib/page-session.ts";
 import { StoreUnavailable } from "../../lib/store.ts";
 import { styleKey } from "../../lib/style.ts";
 import type { AnswerTexts, Language } from "../../lib/types.ts";
-import { styleName, uiText } from "../../lib/ui-text.ts";
+import { styleWord, uiText } from "../../lib/ui-text.ts";
 import {
+  isUnreadable,
   type OpenedConversation,
   viewConversation,
   type ViewedConversation,
@@ -34,6 +35,7 @@ const { view } = uiText;
 const answerTexts: AnswerTexts = {
   estimate_label: texts.estimate_label,
   mind_proof: texts.mind_proof,
+  translated: texts.translated,
 };
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -55,9 +57,23 @@ function factsOf({ createdAt, channel, questions, costMicroUsd }: ViewedConversa
 }
 
 function List({ list, language }: { list: ViewedList; language: Language }) {
-  const { conversations, cut, questions, costMicroUsd, ratings } = list;
+  const { conversations, unreadable, cut, questions, costMicroUsd, ratings } = list;
   const counts = ratingCounts(ratings, language);
-  if (conversations.length === 0) return <p>{view.empty[language]}</p>;
+  if (conversations.length === 0) {
+    return (
+      <>
+        <p>{view.empty[language]}</p>
+        <div className={styles.ways}>
+          <a className="filled" href="/">
+            {view.open_chat[language]}
+          </a>
+          <a className="outlined" href="/docs">
+            {view.for_programs[language]}
+          </a>
+        </div>
+      </>
+    );
+  }
   return (
     <>
       <div className={styles.sums}>
@@ -73,6 +89,9 @@ function List({ list, language }: { list: ViewedList; language: Language }) {
           </p>
         )}
         {cut ? <p className={styles.meta}>{view.cut[language]}</p> : null}
+        {unreadable === 0 ? null : (
+          <p className={styles.meta}>{view.unreadable[language].replace("{n}", () => String(unreadable))}</p>
+        )}
       </div>
       <ul className={styles.list}>
         {conversations.map((conversation) => {
@@ -93,6 +112,11 @@ function List({ list, language }: { list: ViewedList; language: Language }) {
       </ul>
     </>
   );
+}
+
+/** The time an answer took; nothing for one stored before that was kept. */
+function secondsOf({ seconds }: ViewedVersion, language: Language): string[] {
+  return seconds === null ? [] : [formatSeconds(seconds, language)];
 }
 
 function Version({
@@ -131,19 +155,22 @@ function TurnView({ turn: { question, mind, first, rewrites }, language }: { tur
           {question}
         </h3>
         <p className={styles.note}>
-          {styleName(first.style)[language]}
-          {mind !== null ? ` · ${uiText.mind_name[language]}: ${QUOTATION[language](mind)}` : null}
+          {[
+            ...secondsOf(first, language),
+            `${view.style[language]} ${styleWord(first.style, language)}`,
+            ...(mind === null ? [] : [`${uiText.mind_name[language]}: ${QUOTATION[language](mind)}`]),
+          ].join(" · ")}
         </p>
         <Version version={first} name="first" isNoted={isNoted} isFirst language={language} />
-        <QuoteList answer={first.answer} heading="h4" isFoldable={false} />
+        <QuoteList answer={first.answer} texts={answerTexts} heading="h4" isFoldable={false} />
         {rewrites.map((rewrite) => {
-          const name = styleName(rewrite.style)[language];
+          const key = styleKey(rewrite.style);
           return (
-            <section key={name} className={styles.rewrite}>
+            <section key={key} className={styles.rewrite}>
               <p className={styles.note}>
-                {view.rewritten[language]} {name}
+                {[`${view.rewritten[language]} ${styleWord(rewrite.style, language)}`, ...secondsOf(rewrite, language)].join(" · ")}
               </p>
-              <Version version={rewrite} name={styleKey(rewrite.style)} isNoted={isNoted} isFirst={false} language={language} />
+              <Version version={rewrite} name={key} isNoted={isNoted} isFirst={false} language={language} />
             </section>
           );
         })}
@@ -152,17 +179,17 @@ function TurnView({ turn: { question, mind, first, rewrites }, language }: { tur
   );
 }
 
-function Opened({ opened, language }: { opened: OpenedConversation | null; language: Language }) {
+function Opened({ opened, language }: { opened: OpenedConversation | "unreadable" | null; language: Language }) {
   const back = (
     <ArrowLink to="back" href="/view">
       {view.back[language]}
     </ArrowLink>
   );
-  if (opened === null) {
+  if (opened === null || opened === "unreadable") {
     return (
       <>
         {back}
-        <p>{view.gone[language]}</p>
+        <p>{(opened === null ? view.gone : view.unreadable_one)[language]}</p>
       </>
     );
   }
@@ -201,7 +228,7 @@ function Opened({ opened, language }: { opened: OpenedConversation | null; langu
 type Reading =
   | { state: "none" | "ended" | "failed" }
   | { state: "list"; exp: number; list: ViewedList }
-  | { state: "opened"; exp: number; opened: OpenedConversation | null };
+  | { state: "opened"; exp: number; opened: OpenedConversation | "unreadable" | null };
 
 async function read(id: string | null): Promise<Reading> {
   try {
@@ -209,7 +236,8 @@ async function read(id: string | null): Promise<Reading> {
     if (session.state !== "ok") return session;
     const { recipient, exp } = session;
     if (id === null) return { state: "list", exp, list: await viewList(recipient) };
-    return { state: "opened", exp, opened: await viewConversation(recipient, id) };
+    const opened = await viewConversation(recipient, id);
+    return { state: "opened", exp, opened: opened ?? ((await isUnreadable(recipient, id)) ? "unreadable" : null) };
   } catch (error) {
     if (error instanceof StoreUnavailable) return { state: "failed" };
     throw error;

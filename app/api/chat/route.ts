@@ -9,6 +9,7 @@ import {
   setCookie,
   TALK_COOKIE_PREFIX,
 } from "../../../lib/auth.ts";
+import { readBody } from "../../../lib/body.ts";
 import { errorResponse } from "../../../lib/errors.ts";
 import { mannerSchema, runTurn, toAnswerPayload } from "../../../lib/turn.ts";
 
@@ -26,24 +27,19 @@ export async function POST(request: Request): Promise<Response> {
   const auth = await authenticateApi(request, { from: "either" });
   if (!auth.ok) return errorResponse(auth.code);
 
-  let json: unknown;
-  try {
-    json = await request.json();
-  } catch {
-    return errorResponse("invalid_request");
-  }
-  const body = bodySchema.safeParse(json);
-  if (!body.success) return errorResponse("invalid_request");
+  const body = await readBody(request, bodySchema);
+  if (!body.ok) return body.response;
 
   const outcome = await runTurn({
     recipient: auth.recipient,
     channel: auth.via === "bearer" ? "api" : "web",
     message: body.data.message,
+    messageField: "message",
     conversationId: body.data.conversation_id ?? null,
     manner: body.data,
     later: after,
   });
-  if (!outcome.ok) return errorResponse(outcome.code, { retryAfterS: outcome.retryAfterS });
+  if (!outcome.ok) return errorResponse(outcome.code, outcome);
 
   const { payload, endS } = outcome;
   if (auth.via === "bearer") return Response.json(toAnswerPayload(payload, body.data));

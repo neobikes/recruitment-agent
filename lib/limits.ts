@@ -3,6 +3,8 @@
 export const MINUTE_LIMIT = 30;
 export const DAY_LIMIT = 100;
 export const MESSAGE_MAX_CHARS = 2000;
+/** From this length on the chat shows how long a question is. */
+export const MESSAGE_COUNT_FROM = 1800;
 /** Of the visitor's note. */
 export const MIND_MAX_CHARS = 300;
 /** Of what a visitor says was wrong with an answer. */

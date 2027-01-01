@@ -5,7 +5,6 @@ import { POST as postA2a } from "../app/api/a2a/route.ts";
 import { POST as postChat } from "../app/api/chat/route.ts";
 import { POST as postMcp } from "../app/api/mcp/route.ts";
 import { GET as getDescription } from "../app/openapi.json/route.ts";
-import { ERRORS } from "../lib/errors.ts";
 import { store } from "../lib/store.ts";
 import type { AnswerPayload } from "../lib/types.ts";
 import { chatReply, FACT, modelGives, tokenOf } from "./anthropic.ts";
@@ -24,6 +23,7 @@ const PLAIN_KEYS = [
   "estimate",
   "links",
   "ai_generated",
+  "suggestions",
 ];
 
 function post(path: string, body: object, headers: Record<string, string> = {}): Request {
@@ -125,17 +125,26 @@ for (const [way, answerTo] of Object.entries(WAYS)) {
 
 test("a field of a wrong type is refused before the model is called", async () => {
   const requests = modelGives();
-  const invalid = { code: "invalid_request", message: ERRORS.invalid_request.message };
-  for (const fields of [{ concise: "true" }, { mind: true }]) {
+  const wrong = [
+    [{ concise: "true" }, "concise", "must be true or false"],
+    [{ mind: true }, "mind", "must be a string"],
+  ] as const;
+  const invalid = (field: string, problem: string) => ({
+    code: "invalid_request",
+    message: `The field "${field}" ${problem}.`,
+    field,
+  });
+  for (const [fields, name, problem] of wrong) {
     const response = await askRest(fields);
     assert.equal(response.status, 400);
-    assert.deepEqual(await response.json(), invalid);
+    assert.deepEqual(await response.json(), invalid(name, problem));
 
-    assert.deepEqual((await askA2a(fields)).error, { code: -32000, message: invalid.message, data: invalid });
+    const data = invalid(`metadata.${name}`, problem);
+    assert.deepEqual((await askA2a(fields)).error, { code: -32000, message: data.message, data });
 
-    // The arguments of a tool are checked by the protocol's library, against the schema the tool shows.
+    // The arguments of a tool are checked by the protocol's library, against the schema the tool shows, and it names the field.
     const { result, error } = await callTool("ask_candidate", { question: QUESTION, ...fields });
-    assert.ok(error || result?.isError, JSON.stringify(result));
+    assert.match(JSON.stringify(error ?? (result?.isError && result)), new RegExp(name));
   }
   assert.equal(requests.length, 0);
 });
@@ -156,5 +165,5 @@ test("the description names the two fields as optional, in a message and in an a
   assert.deepEqual(typesIn(asked), ["boolean", "string"]);
   assert.deepEqual(typesIn(answer), ["boolean", "boolean"]);
   assert.deepEqual(asked.required, ["message"]);
-  assert.deepEqual(answer.required, PLAIN_KEYS);
+  assert.deepEqual([...answer.required, "suggestions"], PLAIN_KEYS);
 });

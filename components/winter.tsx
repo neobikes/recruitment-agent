@@ -1,6 +1,7 @@
+import { useCallback, useState, type RefCallback } from "react";
 import type { Language } from "../lib/types.ts";
 import { uiText } from "../lib/ui-text.ts";
-import { IconButton, PATHS } from "./icons.tsx";
+import { Icon, PATHS } from "./icons.tsx";
 
 // The snow of an empty chat, only to be looked at, and its switch. The snow fills the space that the greeting leaves
 // under it and falls without an end: each layer is twice as high as the space and holds its flakes twice, one half under
@@ -35,10 +36,29 @@ const SNOW = LAYERS.map(({ name, count, smallest, largest }) => ({
   })),
 }));
 
-export function Winter() {
+/** In pixels: in a lower space a few flakes would be no snow. */
+const ROOM_MIN_HEIGHT = 88;
+
+/** Whether the space of the snow is high enough for it, and the ref of that space. Until it has been measured it is not. */
+export function useSnowRoom(): [boolean, RefCallback<HTMLElement>] {
+  const [hasRoom, setHasRoom] = useState(false);
+  const space = useCallback((element: HTMLElement | null) => {
+    if (element === null) return;
+    const observer = new ResizeObserver(() => setHasRoom(element.clientHeight >= ROOM_MIN_HEIGHT));
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      setHasRoom(false);
+    };
+  }, []);
+  return [hasRoom, space];
+}
+
+/** The space stands without the snow too: its height says whether there is room for any. */
+export function Winter({ isSnowing, space }: { isSnowing: boolean; space: RefCallback<HTMLElement> }) {
   return (
-    <div className="winter" aria-hidden="true">
-      {SNOW.map(({ name, flakes }) => (
+    <div ref={space} className="winter" aria-hidden="true">
+      {(isSnowing ? SNOW : []).map(({ name, flakes }) => (
         <svg key={name} className={`snow snow-${name}`}>
           {[0, 50].map((half) =>
             flakes.map(({ x, y, radius }) =>
@@ -64,21 +84,29 @@ export function Winter() {
   );
 }
 
+/** Without room for snow it is hidden and keeps its place, so that the heading beside it does not move. */
 export function SnowSwitch({
   isSnowing,
+  hasRoom,
   onToggle,
   language,
 }: {
   isSnowing: boolean;
+  hasRoom: boolean;
   onToggle: () => void;
   language: Language;
 }) {
   return (
-    <IconButton
-      icon="snow"
-      className="snow-switch"
-      name={uiText[isSnowing ? "snow_off" : "snow_on"][language]}
+    <button
+      type="button"
+      role="switch"
+      className={hasRoom ? "icon-button snow-switch" : "icon-button snow-switch absent"}
+      aria-label={uiText.snow[language]}
+      aria-checked={isSnowing}
+      data-tip={uiText[isSnowing ? "snow_off" : "snow_on"][language]}
       onClick={onToggle}
-    />
+    >
+      <Icon name="snow" />
+    </button>
   );
 }

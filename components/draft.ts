@@ -5,6 +5,13 @@ import { type Dispatch, type RefObject, type SetStateAction, useEffect, useRef, 
 
 const STORAGE_KEY = "agent2_draft";
 
+/** Puts a ready question after what the tab keeps, once however often it is pressed, for the chat that opens in it next. */
+export function addToDraft(question: string) {
+  const kept = (sessionStorage.getItem(STORAGE_KEY) ?? "").trimEnd();
+  if (`\n${kept}`.endsWith(`\n${question}`)) return;
+  sessionStorage.setItem(STORAGE_KEY, kept === "" ? question : `${kept}\n${question}`);
+}
+
 export function useDraft(
   field: RefObject<HTMLTextAreaElement | null>,
 ): [string, Dispatch<SetStateAction<string>>] {

@@ -1,7 +1,5 @@
 // What a text about the candidate may say: every figure, month, proper name inside a sentence, e-mail address and domain
-// of it stands in a text that may carry it, such as a quote (`unbound`), a quote stands character for character in a
-// fragment with neither edge inside a word, a number, a range („20–40”) or an address there (`locateQuote`), and the text
-// is plain prose (`markup`).
+// of it stands in a text that may carry it, such as an approved line (`unbound`), and the text is plain prose (`markup`).
 //
 // A number is read in digits — a decimal („5,5”) and a thousands group („7 500”) one number each — or in words: cardinal,
 // collective („pięcioro”, „czwórka”), ordinal („trzeci”, „second”), a compound's head („czteroletni”, „dwukrotnie”),
@@ -18,7 +16,7 @@
 // capital: without a dictionary it cannot be told from „Since” or „Wcześniej”. A word joined by dashes is a name by its
 // parts: „AI-assisted” and „March–September” hold none. Pure: strings in, failures out.
 
-import type { Fragment, Language, Quote } from "./types.ts";
+import type { Language } from "./types.ts";
 
 export interface TextFailure {
   kind: "unbound_figure" | "unbound_name" | "link_or_markup";
@@ -37,15 +35,6 @@ export interface Carriers {
   nameCarriers: readonly string[];
   /** Never read as names, whatever their case; a form of several words is met only as the whole phrase. */
   exempt: readonly string[];
-}
-
-/** A quote found in a fragment. */
-export interface LocatedQuote {
-  id: number;
-  /** In the fragment's own spelling. */
-  quote: string;
-  /** The whole line, or lines, of the fragment the quote stands in. */
-  line: string;
 }
 
 /** How much of a token a failure's detail shows. */
@@ -319,6 +308,7 @@ const ALWAYS_EXEMPT: ReadonlySet<string> = new Set(
     "may",
     ..."was wam wami wasz wasza wasze waszej waszego waszych".split(" "),
     ..."państwo państwa państwu państwem pan pani pana panu".split(" "),
+    ..."you your yours".split(" "),
   ].map(folded),
 );
 
@@ -611,43 +601,6 @@ function figuresOf(s: string, language: Language): Figure[] {
   return multiplied(s, withHalves(s, figures, dated), multipliers, dated);
 }
 
-/**
- * What a quote may not cut in a normalised fragment: its numbers („7 500”, „03.2021”, „5,5”), each run of them joined
- * by „–” with no space („20–40”, „2001–2004”) as one, and its addresses.
- */
-function wholeSpans(s: string): Span[] {
-  const dates = datesOf(s).map((date) => date.span);
-  const numbers = digitFigures(s, dates).map((figure) => ({
-    start: figure.index,
-    end: figure.index + figure.written.length,
-  }));
-  const ranges: Span[] = [];
-  for (const number of [...dates, ...numbers].sort((left, right) => left.start - right.start)) {
-    const last = ranges.at(-1);
-    if (last !== undefined && last.end + 1 === number.start && s[last.end] === DASH) last.end = number.end;
-    else ranges.push({ start: number.start, end: number.end });
-  }
-  const addresses = [...s.matchAll(WORD)]
-    .filter((match) => match[0].split("/").some((part, at, parts) => isAddress(part, at < parts.length - 1)))
-    .map((match) => ({ start: match.index, end: match.index + match[0].length }));
-  return [...ranges, ...addresses];
-}
-
-/**
- * Where a normalised quote first stands in a normalised fragment with clean edges — neither edge inside a run of
- * letters and digits nor inside a `wholeSpans` span — or -1.
- */
-function cleanIndex(fragment: string, quote: string): number {
-  const whole = wholeSpans(fragment);
-  const cuts = (at: number): boolean =>
-    (WORD_CHARACTER.test(fragment.charAt(at - 1)) && WORD_CHARACTER.test(fragment.charAt(at))) ||
-    whole.some((span) => span.start < at && at < span.end);
-  for (let at = fragment.indexOf(quote); at >= 0; at = fragment.indexOf(quote, at + 1)) {
-    if (!cuts(at) && !cuts(at + quote.length)) return at;
-  }
-  return -1;
-}
-
 interface Word {
   word: string;
   /** Where it starts in its line. */
@@ -896,40 +849,4 @@ export function markup(text: string): TextFailure[] {
     .flatMap((line) => line.match(LINE_MARKUP)?.[1] ?? [])
     .map((found): TextFailure => ({ kind: "link_or_markup", detail: `a line starts with „${found}”` }));
   return distinct([...inline, ...opening]);
-}
-
-/** The first span of a fragment whose `norm` is `wanted` and whose edges cut no word, number or address. */
-function locateIn(fragment: Fragment, wanted: string): LocatedQuote | null {
-  const { id, text } = fragment;
-  if (text !== text.normalize("NFC")) throw new Error(`fragment ${id} is not NFC`);
-  // The fragment as `norm` reads it before the trim, and where each of its characters starts in the fragment.
-  let normalised = "";
-  const origins: number[] = [];
-  for (const match of text.matchAll(/\s+|\S/g)) {
-    normalised += /^\s/.test(match[0]) ? " " : match[0].replace(DASHES, DASH);
-    origins.push(match.index);
-  }
-  const at = cleanIndex(normalised, wanted);
-  if (at < 0) return null;
-  const start = origins[at];
-  const end = origins[at + wanted.length - 1] + 1;
-  const lineEnd = text.indexOf("\n", end);
-  return {
-    id,
-    quote: text.slice(start, end),
-    line: text.slice(text.lastIndexOf("\n", start) + 1, lineEnd < 0 ? text.length : lineEnd),
-  };
-}
-
-/** Finds a quote in the fragment it names, else in the first other one that holds it; null when none does. */
-export function locateQuote(fragments: readonly Fragment[], { fragment, quote }: Quote): LocatedQuote | null {
-  const wanted = norm(quote);
-  if (wanted === "") return null;
-  const named = fragments.filter((candidate) => candidate.id === fragment);
-  const others = fragments.filter((candidate) => candidate.id !== fragment);
-  for (const candidate of [...named, ...others]) {
-    const located = locateIn(candidate, wanted);
-    if (located !== null) return located;
-  }
-  return null;
 }
